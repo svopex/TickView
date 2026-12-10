@@ -2,7 +2,7 @@
 
 Adresář indikátoru je zcela samostatný: kromě indicator.py může mít locales.py
 se slovníkem EN (anglické překlady svých textů, načte ho tickview.i18n), README.md,
-testy v tests/ a libovolné další soubory (Pine verze, data).
+testy v tests/, zdrojový kód originálu v source/ (Pine, MQL) a další soubory (data).
 """
 
 from pathlib import Path

@@ -3,7 +3,7 @@
 Vlastní indikátor má vlastní adresář custom/<název>/ se souborem
 indicator.py, který definuje INDICATOR (instanci třídy odvozené od
 Indicator). Překlady z locales.py načítá tickview.i18n, ostatní soubory
-adresáře (Pine verze, poznámky, data) loader ignoruje. Chyba importu nebo
+adresáře (zdroj originálu v source/, poznámky, data) loader ignoruje. Chyba importu nebo
 nesouhlasná verze rozhraní jednoho indikátoru se zapíše do logu a nic
 dalšího neovlivní.
 """

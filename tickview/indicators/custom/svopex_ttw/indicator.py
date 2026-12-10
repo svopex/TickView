@@ -1,6 +1,6 @@
 """Svopex TTW – trendové linky, šablony a double bottom/top u svíčkových formací.
 
-Převod výpočetního jádra Pine indikátoru „Svopex TTW“ (pine/svopex_ttw_v9.pine),
+Převod výpočetního jádra Pine indikátoru „Svopex TTW“ (source/svopex_ttw_v9.pine),
 který vznikl z MQL5 indikátoru SvpTomTheWizard.mq5. Převod je 1:1 včetně
 zvláštností z MQL (viz komentáře „zachováno z MQL“), aby výsledky odpovídaly
 TradingView.

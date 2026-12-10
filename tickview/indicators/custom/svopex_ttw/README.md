@@ -6,7 +6,7 @@ pravidla vlastních indikátorů (rozhraní, načítání, testy) popisuje hlavn
 
 ## Co dělá
 
-- Převod výpočetního jádra Pine skriptu (`pine/svopex_ttw_v9.pine`, původně
+- Převod výpočetního jádra Pine skriptu (`source/svopex_ttw_v9.pine`, původně
   MQL5 SvpTomTheWizard) 1:1 včetně zvláštností z MQL – formace ONE / ENG /
   STAR, swingy, trendlinky a šablony, double bottom / top, vynechání
   půlnočních svíček.
@@ -43,6 +43,6 @@ v TickView obecné Časové připomínky, nezávislé na indikátoru.
 
 - `indicator.py` – indikátor (třída `SvopexTTW`, proměnná `INDICATOR`)
 - `locales.py` – anglické překlady textů indikátoru (slovník `EN`)
-- `pine/` – verze původního Pine skriptu (TickView je nenačítá)
+- `source/` – zdrojový kód originálu, verze Pine skriptu (TickView je nenačítá)
 - `tests/` – testy indikátoru, hlavně shoda s doslovným přepisem Pine
   (`ttw_reference.py`)

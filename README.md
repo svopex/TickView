@@ -106,6 +106,8 @@ svíčky, parametry a `Context` a vrací `Result` – čáry, úsečky, značky,
 a alerty, tabulky, pozadí panelu a profily TPO. Externí data (COT) si vyžádá
 v `data_requirements`. Nový indikátor = nový adresář; chyba importu nebo jiná
 `API_VERSION` se ukáže v kategorii Vlastní a ostatní indikátory fungují dál.
+Zdrojový kód originálu (Pine, MQL) patří do `source/`. Nový indikátor podle
+popisu nebo převodem ze `source/` vytvoří v Claude Code skill `new-custom-indikator`.
 
 ## Struktura projektu
 

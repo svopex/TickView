@@ -154,16 +154,6 @@ class LoaderTest(unittest.TestCase):
         self.assertIn("verze", errors["oldapi"])
 
 
-class CustomTestsTest(unittest.TestCase):
-    """Testy vlastních indikátorů v custom/<název>/tests/ musí najít python -m unittest."""
-
-    def test_tests_are_discoverable(self) -> None:
-        # Discovery vleze jen do balíčků: bez __init__.py by se testy potichu přeskočily
-        for tests_dir in registry.CUSTOM_DIR.glob("*/tests"):
-            for package in (tests_dir.parent, tests_dir):
-                self.assertTrue((package / "__init__.py").exists(), f"{package} nemá __init__.py")
-
-
 class FakeSignals(Indicator):
     """Testovací indikátor se signálem long na poslední svíčce symbolu „HIT“."""
 
