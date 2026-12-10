@@ -2,7 +2,9 @@
 
 Zdrojové texty v kódu jsou česky a slouží zároveň jako klíče slovníku. Anglické
 překlady jsou ve slovnících `EN` v modulech balíčku `tickview.locales` (každý
-modul pokrývá jednu část aplikace). Překládá se až při zobrazení funkcí `tr`,
+modul pokrývá jednu část aplikace) a v souborech `locales.py` vlastních
+indikátorů (tickview/indicators/custom/<název>/locales.py – indikátor má
+překlady svých textů u sebe). Překládá se až při zobrazení funkcí `tr`,
 takže texty v konstantách modulů se označí jen `N_` a přeloží se v místě
 použití – změna jazyka pak platí pro vše, co se vykreslí po ní.
 
@@ -21,8 +23,11 @@ Pravidla pro texty:
 
 import importlib
 import json
+import logging
 import pkgutil
 from functools import cache
+
+logger = logging.getLogger(__name__)
 
 # Podporované jazyky (kód => název v daném jazyce) a klíč nastavení v databázi
 LANGUAGES = {"cs": "Čeština", "en": "English"}
@@ -60,20 +65,47 @@ async def load_language(cache) -> str:
     return set_language(await cache.get_setting(LANGUAGE_SETTING, DEFAULT_LANGUAGE))
 
 
+@cache
 def locale_modules() -> list[tuple[str, dict[str, str]]]:
-    """Dvojice (název modulu, slovník EN) všech modulů balíčku tickview.locales podle abecedy."""
+    """Dvojice (název modulu, slovník EN) všech slovníků překladů.
+
+    Načtou se jednou za běh procesu. Nejdřív moduly balíčku tickview.locales podle abecedy (název „ui“, „js“, …),
+    pak locales.py vlastních indikátorů (název „custom/<adresář>“).
+    """
     import tickview.locales as locales
 
     modules = []
     for info in sorted(pkgutil.iter_modules(locales.__path__), key=lambda item: item.name):
         module = importlib.import_module(f"{locales.__name__}.{info.name}")
         modules.append((info.name, getattr(module, "EN", {})))
+    return modules + _custom_locale_modules()
+
+
+def _custom_locale_modules() -> list[tuple[str, dict[str, str]]]:
+    """Slovníky EN ze souborů locales.py vlastních indikátorů (název „custom/<adresář>“).
+
+    Chyba importu slovníku jednoho indikátoru se jen zapíše do logu – texty
+    indikátoru pak zůstanou česky a ostatní překlady fungují dál (stejně jako
+    chyba importu indikátoru v registru).
+    """
+    from tickview.indicators.custom import CUSTOM_PACKAGE, indicator_dirs
+
+    modules = []
+    for directory in indicator_dirs():
+        if not (directory / "locales.py").exists():
+            continue
+        try:
+            module = importlib.import_module(f"{CUSTOM_PACKAGE}.{directory.name}.locales")
+        except Exception:
+            logger.exception("Překlady indikátoru custom/%s se nepodařilo načíst", directory.name)
+            continue
+        modules.append((f"custom/{directory.name}", getattr(module, "EN", {})))
     return modules
 
 
 @cache
 def catalog() -> dict[str, str]:
-    """Anglický slovník (český text => překlad) sloučený ze všech modulů tickview.locales.
+    """Anglický slovník (český text => překlad) sloučený ze všech slovníků (locale_modules).
 
     Načte se jednou za běh procesu.
     """

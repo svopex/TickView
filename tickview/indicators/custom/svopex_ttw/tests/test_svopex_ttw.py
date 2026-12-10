@@ -3,11 +3,13 @@
 import random
 import unittest
 
+from tickview import i18n
 from tickview.indicators.compute import compute_indicators, make_context, new_indicator, run_indicator
 from tickview.indicators.registry import get_indicator, load_errors
 from tickview.providers.base import Candle
 
 # Relativní importy: testy patří k indikátoru a fungují i po přejmenování jeho adresáře
+from .. import locales
 from ..indicator import pine_range
 from .ttw_reference import reference
 
@@ -45,6 +47,10 @@ class SvopexTTWTest(unittest.TestCase):
     def setUp(self) -> None:
         self.indicator = get_indicator("svopex_ttw")
         self.assertIsNotNone(self.indicator, load_errors())
+
+    def tearDown(self) -> None:
+        # Testy nesmí ovlivnit ostatní (výchozí jazyk je čeština)
+        i18n.set_language(i18n.DEFAULT_LANGUAGE)
 
     def test_pine_range(self) -> None:
         self.assertEqual(list(pine_range(1, 3)), [1, 2, 3])
@@ -109,3 +115,9 @@ class SvopexTTWTest(unittest.TestCase):
         defaults = self.indicator.defaults()
         self.assertTrue(self.indicator.has_scanner)
         self.assertTrue(defaults["scan_alert"])
+
+    def test_translations_from_own_locales(self) -> None:
+        # Anglické texty indikátoru pocházejí z jeho vlastního locales.py
+        # (adresář indikátoru je samostatný, překlady nejsou v tickview/locales)
+        i18n.set_language("en")
+        self.assertEqual(i18n.tr(self.indicator.description), locales.EN[self.indicator.description])

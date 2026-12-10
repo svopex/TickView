@@ -2,27 +2,24 @@
 
 Vlastní indikátor má vlastní adresář custom/<název>/ se souborem
 indicator.py, který definuje INDICATOR (instanci třídy odvozené od
-Indicator). Ostatní soubory adresáře (Pine verze, poznámky, data) loader
-ignoruje. Chyba importu nebo nesouhlasná verze rozhraní jednoho indikátoru
-se zapíše do logu a nic dalšího neovlivní.
+Indicator). Překlady z locales.py načítá tickview.i18n, ostatní soubory
+adresáře (Pine verze, poznámky, data) loader ignoruje. Chyba importu nebo
+nesouhlasná verze rozhraní jednoho indikátoru se zapíše do logu a nic
+dalšího neovlivní.
 """
 
 import importlib
 import logging
-from pathlib import Path
 from typing import Optional
 
 from tickview.i18n import N_, tr
 from tickview.indicators.api import API_VERSION, CATEGORIES, Indicator
 from tickview.indicators.builtin import BUILTIN_INDICATORS
 from tickview.indicators.cot import COT_INDICATORS
+from tickview.indicators.custom import CUSTOM_DIR, CUSTOM_PACKAGE, indicator_dirs
 from tickview.indicators.tpo import TPO_INDICATORS
 
 logger = logging.getLogger(__name__)
-
-# Adresář vlastních indikátorů a balíček, pod kterým se importují
-CUSTOM_DIR = Path(__file__).parent / "custom"
-CUSTOM_PACKAGE = "tickview.indicators.custom"
 
 # Chyba načtení: šablona zprávy (označená N_) a hodnoty zástupných symbolů – zpráva
 # se přeloží až při zobrazení (registr se plní jednou za běh, jazyk se může změnit)
@@ -68,12 +65,7 @@ def _check(indicator, origin: str) -> Optional[LoadError]:
 
 def _load_custom() -> None:
     """Načte vlastní indikátory z podadresářů CUSTOM_DIR (abecedně)."""
-    if not CUSTOM_DIR.is_dir():
-        return
-    for directory in sorted(CUSTOM_DIR.iterdir()):
-        # Indikátor = adresář s indicator.py (pomocné adresáře jako __pycache__ přeskočíme)
-        if not directory.is_dir() or directory.name.startswith(("_", ".")) or not (directory / "indicator.py").exists():
-            continue
+    for directory in indicator_dirs(CUSTOM_DIR):
         origin = f"custom/{directory.name}"
         try:
             module = importlib.import_module(f"{CUSTOM_PACKAGE}.{directory.name}.indicator")

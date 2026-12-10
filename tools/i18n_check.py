@@ -3,6 +3,8 @@
 Hlásí:
 - české texty (s diakritikou) mimo tr()/N_() v Pythonu a mimo tvTr() v JS,
 - klíče tr()/N_()/tvTr() bez anglického překladu ve slovnících tickview/locales,
+- klíče vlastního indikátoru, které nejsou v jeho vlastním locales.py (indikátor
+  musí mít všechny své překlady u sebe, aby byl samostatný),
 - překlady, které nemají stejné zástupné symboly {jmeno} jako originál,
 - volání tr()/tvTr() s f-stringem nebo šablonou (klíč musí být pevný text).
 Bez parametrů kontroluje celý balíček tickview; s cestami jen zadané soubory
@@ -22,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from tickview.i18n import catalog, locale_modules  # noqa: E402
+from tickview.indicators.custom import indicator_dirs  # noqa: E402
 
 PACKAGE = ROOT / "tickview"
 # České znaky s diakritikou – podle nich se poznají nepřeložené texty
@@ -42,12 +45,16 @@ JS_SKIP = {"lightweight-charts.standalone.production.js", "i18n.js"}
 def python_files() -> list[Path]:
     """Python soubory balíčku kromě slovníků překladů, testů indikátorů a i18n.py.
 
+    Slovníky jsou balíček tickview/locales a locales.py vlastních indikátorů;
     i18n.py obsahuje názvy jazyků záměrně v jejich vlastním jazyce („Čeština“).
     """
     return [
         path
         for path in sorted(PACKAGE.rglob("*.py"))
-        if "locales" not in path.parts and "tests" not in path.parts and path.name != "i18n.py"
+        if "locales" not in path.parts
+        and path.name != "locales.py"
+        and "tests" not in path.parts
+        and path.name != "i18n.py"
     ]
 
 
@@ -175,6 +182,34 @@ def check_translations(keys: set[str], words: dict[str, str] | None = None) -> l
     return problems
 
 
+def custom_indicator(path: Path) -> str | None:
+    """Název adresáře vlastního indikátoru, do kterého soubor patří, jinak None.
+
+    Parametry:
+        path: absolutní cesta ke kontrolovanému souboru.
+    """
+    # Stejné rozpoznání adresářů indikátorů jako v registru (indicator_dirs)
+    return next((directory.name for directory in indicator_dirs() if path.is_relative_to(directory.resolve())), None)
+
+
+def check_custom_translations(custom_keys: dict[str, set[str]]) -> list[str]:
+    """Klíče vlastních indikátorů, které nejsou v jejich vlastním locales.py.
+
+    Překlad nalezený jinde (tickview/locales, jiný indikátor) nestačí – indikátor
+    by po přesunu bez nich zůstal nepřeložený.
+
+    Parametry:
+        custom_keys: adresář indikátoru => klíče překladu nalezené v jeho souborech.
+    """
+    words_by_module = dict(locale_modules())
+    problems = []
+    for directory, keys in sorted(custom_keys.items()):
+        words = words_by_module.get(f"custom/{directory}", {})
+        for problem in check_translations(keys, words):
+            problems.append(f"custom/{directory}/locales.py: {problem}")
+    return problems
+
+
 def check_conflicts() -> list[str]:
     """Stejný český text přeložený v různých modulech slovníku různě."""
     seen: dict[str, tuple[str, str]] = {}
@@ -193,17 +228,29 @@ def run(paths: list[Path] | None = None) -> list[str]:
     problems: list[str] = []
     keys: set[str] = set()
     js_keys: set[str] = set()
+    custom_keys: dict[str, set[str]] = {}
     for path in targets:
         if path.suffix == ".js":
             file_problems, file_keys = check_js(path)
             js_keys |= file_keys
         else:
             file_problems, file_keys = check_python(path)
-            keys |= file_keys
+            # Klíče vlastního indikátoru se hledají jen v jeho vlastním slovníku
+            # (je součástí katalogu, takže globální kontrola by je hlásila podruhé)
+            if directory := custom_indicator(path):
+                custom_keys.setdefault(directory, set()).update(file_keys)
+            else:
+                keys |= file_keys
         problems += file_problems
     # Texty JS musí být ve slovníku tickview/locales/js.py – do stránky se posílá jen ten
     js_words = dict(locale_modules()).get("js", {})
-    return problems + check_translations(keys) + check_translations(js_keys, js_words) + check_conflicts()
+    return (
+        problems
+        + check_translations(keys)
+        + check_translations(js_keys, js_words)
+        + check_custom_translations(custom_keys)
+        + check_conflicts()
+    )
 
 
 def main() -> int:

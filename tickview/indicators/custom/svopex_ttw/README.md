@@ -42,6 +42,7 @@ v TickView obecné Časové připomínky, nezávislé na indikátoru.
 ## Soubory
 
 - `indicator.py` – indikátor (třída `SvopexTTW`, proměnná `INDICATOR`)
+- `locales.py` – anglické překlady textů indikátoru (slovník `EN`)
 - `pine/` – verze původního Pine skriptu (TickView je nenačítá)
 - `tests/` – testy indikátoru, hlavně shoda s doslovným přepisem Pine
   (`ttw_reference.py`)

@@ -1,1 +1,1 @@
-"""Indikátor Svopex TTW (indicator.py), jeho testy (tests/) a verze Pine skriptu (pine/)."""
+"""Indikátor Svopex TTW (indicator.py), jeho překlady (locales.py), testy (tests/) a verze Pine skriptu (pine/)."""
