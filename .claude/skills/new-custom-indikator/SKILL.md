@@ -33,7 +33,7 @@ tickview/indicators/custom/<id>/
 ### 1. Zjisti zadání a id
 
 - **id** = název adresáře = `Indicator.id`: malými písmeny, snake_case, anglicky
-  nebo podle názvu originálu (`svopex_ttw`). Ukládá se do nastavení grafů, takže
+  nebo podle názvu originálu (např. `svopex_levels`, `ema_cross`). Ukládá se do nastavení grafů, takže
   ho později neměň.
 - Zdroj popisu (v tomto pořadí, může jich být víc najednou):
   1. text zadání skillu (co má indikátor dělat, parametry, vzhled),
@@ -58,9 +58,9 @@ tickview/indicators/custom/<id>/
   `Marker`, `Signal`, `Table`, `scanner_params`, `N_`, `tr`.
   Obsahuje také barvy (`PALETTE`, `UP_COLOR`, `DOWN_COLOR`, `with_alpha`),
   styly čar (`LINE_*`) a hodnoty tabulek (`TABLE_POSITIONS`, `TABLE_SIZES`).
-- Vzor složitějšího převodu z Pine je `custom/svopex_ttw/`. Je velký – čti jen
+- Vzor složitějšího převodu z Pine je `custom/svopex_levels/`. Je velký – čti jen
   to, co potřebuješ: `README.md`, začátek `indicator.py` (parametry, třída)
-  a místa, na která odkazuje `references/pine-mt.md`; jeho `.pine` nečti.
+  a místa, na která odkazuje `references/pine-mt.md`.
 - Při převodu z Pine nebo MQL si přečti `references/pine-mt.md` (mapování
   funkcí, indexování svíček, NaN, časová pásma, co TickView nepodporuje).
 
@@ -94,7 +94,7 @@ tickview/indicators/custom/<id>/
   – s hodnotami `tr("Signál {name}").format(name=…)`, nikdy f-string.
 - Do `locales.py` dej slovník `EN` se **všemi** klíči indikátoru, i když stejný
   text už je přeložený jinde v TickView – indikátor má mít překlady u sebe.
-  Texty bez diakritiky a vlastní jména („Svopex TTW“, „UTC“) se neoznačují.
+  Texty bez diakritiky a vlastní jména („Svopex Levels“, „UTC“) se neoznačují.
 - Úplnost hlídá `tools/i18n_check.py` (i jako součást `python -m unittest`):
   nepřeložené české texty, klíče chybějící ve vlastním `locales.py`, shodné
   zástupné symboly `{x}` a konflikty překladů.
@@ -110,7 +110,7 @@ U převodu s netriviální logikou (smyčky, stav, formace) přidej doslovný
 přepis originálu do `tests/<id>_reference.py` a porovnej s ním výsledky
 (3–4 seedy, několik variant parametrů, do ~700 svíček – referenční přepis je
 pomalý) – optimalizace převodu pak nemůže potichu změnit chování (vzor
-`svopex_ttw/tests/ttw_reference.py`). U jednoduchých indikátorů stačí ručně
+`svopex_levels/tests/levels_reference.py`). U jednoduchých indikátorů stačí ručně
 spočítané hodnoty na malém vstupu.
 
 Během ladění spouštěj jen testy indikátoru:

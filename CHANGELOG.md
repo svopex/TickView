@@ -2,6 +2,11 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.9.2
+
+- Vlastní indikátor Svopex TTW se jmenuje Svopex Levels (nové id `svopex_levels`);
+  v uložených grafech ho je potřeba přidat znovu.
+
 ## 0.9.1
 
 - Long / Short position ukazuje štítky (P&L, Qty, Risk/reward, Target, Stop)

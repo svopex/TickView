@@ -2,6 +2,11 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.9.2
+
+- The custom indicator Svopex TTW is renamed to Svopex Levels (new id `svopex_levels`);
+  it has to be added again to saved charts.
+
 ## 0.9.1
 
 - Long / Short position shows its labels (P&L, Qty, Risk/reward, Target, Stop)

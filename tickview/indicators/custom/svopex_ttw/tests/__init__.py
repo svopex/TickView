@@ -1,1 +1,0 @@
-"""Testy indikátoru Svopex TTW."""

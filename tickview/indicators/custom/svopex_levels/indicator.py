@@ -1,9 +1,7 @@
-"""Svopex TTW – trendové linky, šablony a double bottom/top u svíčkových formací.
+"""Svopex Levels – trendové linky, šablony a double bottom/top u svíčkových formací.
 
-Převod výpočetního jádra Pine indikátoru „Svopex TTW“ (source/svopex_ttw_v9.pine),
-který vznikl z MQL5 indikátoru SvpTomTheWizard.mq5. Převod je 1:1 včetně
-zvláštností z MQL (viz komentáře „zachováno z MQL“), aby výsledky odpovídaly
-TradingView.
+Převod výpočetního jádra Pine indikátoru 1:1 včetně zvláštností z MQL (viz
+komentáře „zachováno z MQL“), aby výsledky odpovídaly TradingView.
 
 Indexy svíček jsou jako v Pine: 0 = poslední (rozpracovaná) svíčka, 1 =
 předchozí atd. Svíčky mimo dostupnou historii mají hodnotu NaN – porovnání
@@ -122,12 +120,12 @@ def _is_nan(value: float) -> bool:
     return value != value
 
 
-class SvopexTTW(Indicator):
-    """Svopex TTW: detekce formací ONE / ENG / STAR a k nim trendových linek, šablon a double bottom/top."""
+class SvopexLevels(Indicator):
+    """Svopex Levels: detekce formací ONE / ENG / STAR a k nim trendových linek, šablon a double bottom/top."""
 
-    id = "svopex_ttw"
-    title = "Svopex TTW"
-    name = "Svopex TTW"
+    id = "svopex_levels"
+    title = "Svopex Levels"
+    name = "Svopex Levels"
     description = N_("Trendové linky, šablony a double bottom/top u formací ONE / ENG / STAR (převod z Pine).")
     has_signals = True
     has_lines = True
@@ -210,7 +208,7 @@ class SvopexTTW(Indicator):
 
 
 class _Computation:
-    """Jeden výpočet Svopex TTW nad svíčkami (stav a cache pomocných testů).
+    """Jeden výpočet Svopex Levels nad svíčkami (stav a cache pomocných testů).
 
     Parametry:
         df: svíčky vzestupně (time, open, high, low, close).
@@ -734,4 +732,4 @@ class _Computation:
         return result
 
 
-INDICATOR = SvopexTTW()
+INDICATOR = SvopexLevels()

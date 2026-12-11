@@ -1,15 +1,14 @@
-# Svopex TTW
+# Svopex Levels
 
-Vlastní indikátor TickView (`id = "svopex_ttw"`, kategorie Vlastní). Obecná
+Vlastní indikátor TickView (`id = "svopex_levels"`, kategorie Vlastní). Obecná
 pravidla vlastních indikátorů (rozhraní, načítání, testy) popisuje hlavní
 `README.md` projektu.
 
 ## Co dělá
 
-- Převod výpočetního jádra Pine skriptu (`source/svopex_ttw_v9.pine`, původně
-  MQL5 SvpTomTheWizard) 1:1 včetně zvláštností z MQL – formace ONE / ENG /
-  STAR, swingy, trendlinky a šablony, double bottom / top, vynechání
-  půlnočních svíček.
+- Převod výpočetního jádra Pine skriptu 1:1 včetně zvláštností z MQL –
+  formace ONE / ENG / STAR, swingy, trendlinky a šablony, double bottom /
+  top, vynechání půlnočních svíček.
 - Kreslí úsečky do grafu (trendové linky, šablony; v záložce Style je
   přepínač Lines) a vrací signály LONG / SHORT s indexem svíčky a typem
   formace jako štítkem signálu. Čáry nevrací, takže Style nemá výstupy ani
@@ -33,7 +32,7 @@ pauzou replaye při signálu. Proti obecným výchozím hodnotám:
 - pole symbolů jsou předvyplněná symboly z Pine skriptu (většinou z cTrader);
   seznam a zdroje jsou v `DEFAULT_SCAN_SYMBOLS` v `indicator.py`.
 
-Tabulka scanneru má hlavičku „Svopex TTW (1h) | Signál (svíčka)“, zástupný
+Tabulka scanneru má hlavičku „Svopex Levels (1h) | Signál (svíčka)“, zástupný
 text `{{signal}}` alertu na signál dává např. „LONG ENG“.
 
 Noční upozornění z Pine skriptu (uzavření pozic před noční seancí) jsou
@@ -41,8 +40,7 @@ v TickView obecné Časové připomínky, nezávislé na indikátoru.
 
 ## Soubory
 
-- `indicator.py` – indikátor (třída `SvopexTTW`, proměnná `INDICATOR`)
+- `indicator.py` – indikátor (třída `SvopexLevels`, proměnná `INDICATOR`)
 - `locales.py` – anglické překlady textů indikátoru (slovník `EN`)
-- `source/` – zdrojový kód originálu, verze Pine skriptu (TickView je nenačítá)
 - `tests/` – testy indikátoru, hlavně shoda s doslovným přepisem Pine
-  (`ttw_reference.py`)
+  (`levels_reference.py`)

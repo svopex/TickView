@@ -1,4 +1,4 @@
-"""Testy indikátoru Svopex TTW (spuštění: python -m unittest z kořene projektu)."""
+"""Testy indikátoru Svopex Levels (spuštění: python -m unittest z kořene projektu)."""
 
 import random
 import unittest
@@ -10,8 +10,8 @@ from tickview.providers.base import Candle
 
 # Relativní importy: testy patří k indikátoru a fungují i po přejmenování jeho adresáře
 from .. import locales
-from ..indicator import pine_range
-from .ttw_reference import reference
+from ..indicator import INDICATOR, pine_range
+from .levels_reference import reference
 
 HOUR_MS = 3_600_000
 
@@ -41,11 +41,11 @@ VARIANTS = [
 ]
 
 
-class SvopexTTWTest(unittest.TestCase):
+class SvopexLevelsTest(unittest.TestCase):
     """Převod Pine → Python: shoda s doslovným přepisem, signály, napojení na TickView."""
 
     def setUp(self) -> None:
-        self.indicator = get_indicator("svopex_ttw")
+        self.indicator = get_indicator(INDICATOR.id)
         self.assertIsNotNone(self.indicator, load_errors())
 
     def tearDown(self) -> None:
@@ -100,9 +100,9 @@ class SvopexTTWTest(unittest.TestCase):
 
     def test_chart_payload_has_segments(self) -> None:
         candles = random_candles(2)
-        spec = new_indicator("svopex_ttw")
+        spec = new_indicator(INDICATOR.id)
         payload = compute_indicators([spec], candles, make_context("y", "X", "1h", candles))
-        self.assertEqual(payload["groups"][0]["title"], "Svopex TTW")
+        self.assertEqual(payload["groups"][0]["title"], INDICATOR.title)
         self.assertTrue(payload["segments"])
         self.assertTrue(all(segment["group"] == spec["id"] for segment in payload["segments"]))
         self.assertEqual(payload["overlays"], [])

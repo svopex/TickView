@@ -1,4 +1,4 @@
-"""Doslovný přepis Pine skriptu Svopex TTW (bez optimalizací) pro kontrolu převodu.
+"""Doslovný přepis originálního Pine skriptu (bez optimalizací) pro kontrolu převodu.
 
 Kód záměrně kopíruje strukturu Pine (funkce f_*, smyčky, přístup k sériím
 přes index) a nic necachuje ani předčasně neukončuje. Test porovnává jeho

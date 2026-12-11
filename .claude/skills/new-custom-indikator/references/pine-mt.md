@@ -12,12 +12,12 @@ zvlášť.
 - Pro vektorové výpočty použij pandas/numpy (`df["close"].rolling(n).mean()`,
   `.shift(1)` = `close[1]`). Pro smyčkovou logiku převeď řady na obrácené
   seznamy s rezervou NaN za nejstarší svíčkou, aby kód mohl indexovat jako
-  originál (vzor `svopex_ttw/indicator.py`, `_Computation.__init__`).
+  originál (vzor `svopex_levels/indicator.py`, `_Computation.__init__`).
 - `na` / `EMPTY_VALUE` = `math.nan`. Porovnání s NaN je v Pythonu nepravdivé
   stejně jako s `na` v Pine; `math.min/max` v Pine ale vrací `na`, když je
-  argument `na` – Pythonové `min/max` ne (vzor `_min`, `_max` ve svopex_ttw).
+  argument `na` – Pythonové `min/max` ne (vzor `_min`, `_max` ve svopex_levels).
 - Pine `for i = a to b` zahrnuje `b` a při `a > b` jde sestupně – použij
-  pomocnou funkci (`pine_range` ve svopex_ttw), ne `range(a, b)`.
+  pomocnou funkci (`pine_range` ve svopex_levels), ne `range(a, b)`.
 - Série v `Line.values` musí mít stejnou délku jako `df`; začátek bez hodnoty = NaN.
 
 ## 2. Pine → TickView
@@ -55,7 +55,7 @@ závislou na pořadí převeď na smyčku přes svíčky od nejstarší.
 Smyčka v čistém Pythonu nad celou historií je drahá, protože běží při každé
 rozpracované svíčce a ve scanneru pro každý symbol. Využij zkratky z `Context`:
 při `ctx.signal_bars` testuj formace jen na posledních N svíčkách a nekresli
-(vzor `test_count = min(..., ctx.signal_bars)` v `svopex_ttw/indicator.py`),
+(vzor `test_count = min(..., ctx.signal_bars)` v `svopex_levels/indicator.py`),
 při `ctx.live` smíš výpočet zkrátit.
 
 ## 3. MQL4/MQL5 → TickView
@@ -78,7 +78,7 @@ při `ctx.live` smíš výpočet zkrátit.
 
 MetaTrader čas svíčky je v pásmu serveru brokera; v TickView je `time` UTC.
 Hodinové podmínky (např. „půlnoční svíčka“, seance) převeď přes parametr
-s časovým pásmem (vzor `midnight_timezone` ve svopex_ttw).
+s časovým pásmem (vzor `midnight_timezone` ve svopex_levels).
 
 ## 4. Čas a časová pásma
 
