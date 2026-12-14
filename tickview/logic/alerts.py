@@ -452,6 +452,33 @@ def normalize_notify(values) -> dict:
     }
 
 
+# Klíč nastavení s posledním webhookem uloženého alertu (předvyplní se u nového alertu)
+LAST_WEBHOOK_KEY = "alert_last_webhook"
+
+
+def dump_last_webhook(url: str, enabled: bool) -> str:
+    """Poslední webhook do nastavení jako JSON.
+
+    Parametry:
+        url: adresa z dialogu (uloží se i při vypnutém webhooku, aby se neztratila).
+        enabled: zda byl webhook u uloženého alertu zapnutý.
+    """
+    return json.dumps({"url": str(url or ""), "enabled": bool(enabled)})
+
+
+def load_last_webhook(raw: Optional[str]) -> dict:
+    """Poslední webhook z nastavení: {"url", "enabled"}; chybějící či poškozená hodnota = prázdný a vypnutý."""
+    try:
+        data = json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    url = str(data.get("url") or "").strip()
+    # Bez adresy nemá smysl webhook zapínat
+    return {"url": url, "enabled": bool(data.get("enabled")) and bool(url)}
+
+
 def normalize_target(values) -> dict:
     """Zkontroluje cíl alertu (cena, kresba nebo signál indikátoru); chyba vyhodí ValueError."""
     source = values if isinstance(values, dict) else {}

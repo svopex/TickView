@@ -28,14 +28,17 @@ from tickview.logic.alerts import (
     DEFAULT_EXPIRATION_MS,
     DEFAULT_ALERT_MINUTES,
     DEFAULT_NOTIFY,
+    LAST_WEBHOOK_KEY,
     MAX_ALERT_MINUTES,
     LINE_KINDS,
     STATUSES,
     TRIGGERS,
     default_message,
     describe_alert,
+    dump_last_webhook,
     indicator_conditions,
     indicator_triggers,
+    load_last_webhook,
     target_label,
     filter_alerts,
     format_price,
@@ -59,6 +62,7 @@ from tickview.indicators.compute import (
     indicator_color,
     indicator_title,
     instance_options,
+    instance_params,
     load_saved_indicators,
     move_indicator,
     new_indicator,
@@ -3215,24 +3219,39 @@ async def _build_index(
         alert_target.options = options
         alert_target.update()
         # Zdroje podmínky: cena a indikátory se signály v grafu stejného symbolu
-        # a timeframu; upravovaný alert na indikátor nabízí i své uložené nastavení
+        # a timeframu (alert převezme jejich aktuální vstupy); upravovaný alert
+        # na indikátor nabízí i vstupy uložené v alertu
         sources = {"price": tr("{symbol} (cena)").format(symbol=symbol)}
         targets: dict = {}
         if pane.provider_id == source and pane.symbol == symbol and pane.timeframe == timeframe:
             for instance in pane.indicators:
                 indicator = get_indicator(instance["kind"])
                 if indicator and indicator.has_signals:
-                    sources[f"ind:{instance['id']}"] = indicator.legend_title(instance["params"])
+                    sources[f"ind:{instance['id']}"] = tr("{target} – aktuální nastavení z grafu").format(
+                        target=indicator.legend_title(instance["params"]))
                     targets[f"ind:{instance['id']}"] = {"kind": instance["kind"], "params": dict(instance["params"])}
         saved_target = alert["target"] if alert and alert["target"]["type"] == "indicator" else None
         if saved_target:
-            sources["ind:saved"] = tr("{target} (nastavení alertu)").format(target=target_label(saved_target))
-            targets["ind:saved"] = {"kind": saved_target["kind"], "params": saved_target["params"]}
+            saved = {"kind": saved_target["kind"], "params": saved_target["params"]}
+            # Porovnání s týmž indikátorem v grafu, aby uživatel viděl, zda volba něco mění;
+            # obě strany se normalizují stejně jako při výpočtu (instance_params)
+            kind = saved["kind"]
+            same_kind = [instance_params(kind, t["params"]) for t in targets.values() if t["kind"] == kind]
+            if instance_params(kind, saved["params"]) in same_kind:
+                label = tr("{target} – uložené v alertu (shodné s grafem)")
+            elif same_kind:
+                label = tr("{target} – uložené v alertu (liší se od grafu)")
+            else:
+                label = tr("{target} – uložené v alertu")
+            sources["ind:saved"] = label.format(target=target_label(saved_target))
+            targets["ind:saved"] = saved
         alert_form["indicator_targets"] = targets
         alert_source.options = sources
         alert_source.update()
         candles = pane.candles or []
         has_telegram = telegram_configured()
+        # Naposledy uložený webhook: adresa a zda byl zapnutý (předvyplní se u nového alertu)
+        last_webhook = load_last_webhook(await cache.get_setting(LAST_WEBHOOK_KEY))
         if alert is None:
             last_price = candles[-1].close if candles and source == pane.provider_id else None
             spec = {
@@ -3241,7 +3260,8 @@ async def _build_index(
                 "trigger": "once",
                 "expires_at": utc_now_ms() + DEFAULT_EXPIRATION_MS,
                 "message": "",
-                "notify": dict(DEFAULT_NOTIFY, telegram=has_telegram),
+                "notify": dict(DEFAULT_NOTIFY, telegram=has_telegram,
+                               webhook=last_webhook["url"] if last_webhook["enabled"] else ""),
             }
         else:
             spec = dict(alert)
@@ -3283,7 +3303,8 @@ async def _build_index(
             alert_notify_toast.value = bool(notify.get("toast"))
             alert_notify_sound.value = bool(notify.get("sound"))
             alert_notify_webhook.value = bool(notify.get("webhook"))
-            alert_webhook_url.value = notify.get("webhook") or ""
+            # Vypnutý webhook nechá v (skrytém) poli poslední adresu – po zapnutí je hned vyplněná
+            alert_webhook_url.value = notify.get("webhook") or last_webhook["url"]
             alert_message.value = spec.get("message") or ""
         finally:
             alert_form["filling"] = False
@@ -3331,6 +3352,8 @@ async def _build_index(
             return
         alert_dialog.close()
         await cache.save_alert(spec, alert_form["id"])
+        # Webhook si pamatujeme pro další alerty (adresa zůstane i při vypnutém webhooku)
+        await cache.set_setting(LAST_WEBHOOK_KEY, dump_last_webhook(alert_webhook_url.value, alert_notify_webhook.value))
         await alert_engine.reload()
         show_status((tr("Alert upraven: {message}") if alert_form["id"] else tr("Alert vytvořen: {message}")).format(message=spec["message"]))
 

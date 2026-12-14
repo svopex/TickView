@@ -2,6 +2,12 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.10.0
+
+- Nový alert předvyplní Webhook URL (a její zapnutí) z naposledy uloženého alertu.
+- Dialog alertu na indikátor srozumitelněji popisuje zdroj podmínky: aktuální
+  nastavení z grafu, nebo nastavení uložené v alertu (shodné s grafem / liší se od grafu).
+
 ## 0.9.2
 
 - Vlastní indikátor Svopex TTW se jmenuje Svopex Levels (nové id `svopex_levels`);

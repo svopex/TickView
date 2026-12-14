@@ -2,6 +2,12 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.10.0
+
+- A new alert pre-fills the Webhook URL (and whether it is on) from the last saved alert.
+- The indicator alert dialog describes the condition source more clearly: current
+  settings from the chart, or settings saved in the alert (same as chart / differs from chart).
+
 ## 0.9.2
 
 - The custom indicator Svopex TTW is renamed to Svopex Levels (new id `svopex_levels`);

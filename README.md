@@ -32,7 +32,8 @@ grafy vykresluje open-source knihovna Lightweight Charts™ od TradingView
   klikem i tažením, magnet, šablony, Settings s náhledem, viditelnost podle timeframu, Cmd/Ctrl+Z.
 - **Watchlist** – více seznamů, sekce, barevné vlaječky, řazení, živé ceny.
 - **Alerty** – na cenu, čáru kresby nebo signál indikátoru; Telegram, webhook,
-  toast a zvuk; vyhodnocuje je server i bez otevřené stránky.
+  toast a zvuk (poslední Webhook URL se předvyplní u dalšího alertu); vyhodnocuje
+  je server i bez otevřené stránky.
 - **Scanner** – indikátor se signály projde až 40 symbolů a výsledek ukáže
   tabulkou v grafu nebo alertem jen v nastavený čas před zavřením svíčky.
 - **Replay** – backtest ručních obchodů v historii: příkazy s SL / TP, spread,

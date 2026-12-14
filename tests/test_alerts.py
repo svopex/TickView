@@ -14,9 +14,11 @@ from tickview.logic.alerts import (
     AlertTracker,
     condition_met,
     default_message,
+    dump_last_webhook,
     filter_alerts,
     is_expired,
     line_price,
+    load_last_webhook,
     normalize_alert,
     render_message,
     webhook_payload,
@@ -138,6 +140,23 @@ class AlertLogicTest(unittest.TestCase):
         self.assertEqual([a["id"] for a in filter_alerts(alerts, "PRŮRAZ")], [3, 1])
         self.assertEqual([a["id"] for a in filter_alerts(alerts, "audnzd")], [2])
         self.assertEqual(filter_alerts(alerts, "neexistuje"), [])
+
+
+class LastWebhookTest(unittest.TestCase):
+    """Pamatování posledního webhooku pro další alerty."""
+
+    def test_round_trip(self) -> None:
+        raw = dump_last_webhook(" http://192.168.0.157:8082/hue ", True)
+        self.assertEqual(load_last_webhook(raw), {"url": "http://192.168.0.157:8082/hue", "enabled": True})
+
+    def test_disabled_keeps_url(self) -> None:
+        raw = dump_last_webhook("http://host/hook", False)
+        self.assertEqual(load_last_webhook(raw), {"url": "http://host/hook", "enabled": False})
+
+    def test_missing_or_broken_value(self) -> None:
+        # Bez uložené hodnoty, s poškozeným JSON nebo bez adresy je webhook vypnutý
+        for raw in (None, "", "{", "[]", json.dumps({"url": "", "enabled": True})):
+            self.assertEqual(load_last_webhook(raw), {"url": "", "enabled": False})
 
 
 class AlertPanelCssTest(unittest.TestCase):
