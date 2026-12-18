@@ -2,6 +2,11 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.11.0
+
+- The browser tab title shows the current price and symbol of the active chart
+  (e.g. "64,250.10 · BTCUSDT · TickView"), so you can watch the price from another tab.
+
 ## 0.10.1
 
 - Fibonacci can be grabbed only by its level lines and trend line; dragging in the
