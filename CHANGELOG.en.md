@@ -2,6 +2,11 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.10.1
+
+- Fibonacci can be grabbed only by its level lines and trend line; dragging in the
+  space between levels pans the chart and no longer moves the drawing.
+
 ## 0.10.0
 
 - A new alert pre-fills the Webhook URL (and whether it is on) from the last saved alert.

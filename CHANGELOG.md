@@ -2,6 +2,11 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.10.1
+
+- Fibonacci se chytí jen za čáry úrovní a trendovou čáru; tažením v prostoru mezi
+  úrovněmi se posouvá graf a kresba se nehýbe.
+
 ## 0.10.0
 
 - Nový alert předvyplní Webhook URL (a její zapnutí) z naposledy uloženého alertu.
