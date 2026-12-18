@@ -4574,14 +4574,18 @@ window.TickViewChart = (function () {
           y >= box.top - threshold && y <= box.bottom + threshold
         ) return i;
       } else if (isFib(drawing)) {
-        // Pás mezi krajními úrovněmi (čáry úrovní i prostor mezi nimi);
-        // prodloužené úrovně sahají až k okraji grafu (nekonečno stačí)
+        // Jen čáry úrovní (prodloužené sahají až k okraji grafu, nekonečno
+        // stačí) a trendová čára; prostor mezi úrovněmi kresbu nechytá,
+        // takže se tam dá grafem posouvat
         if (points.length < 2) continue;
-        const box = fibBounds(s, drawing, points[0], points[1], Infinity, true);
-        if (
-          x >= box.left - threshold && x <= box.right + threshold &&
-          y >= box.top - threshold && y <= box.bottom + threshold
-        ) return i;
+        const options = drawingOptions(s, drawing);
+        if (options.trendLine !== false && distToSegment(x, y, points[0].x, points[0].y, points[1].x, points[1].y) <= threshold) return i;
+        const span = fibSpan(points[0], points[1], options.extend, Infinity);
+        if (x < span.left - threshold || x > span.right + threshold) continue;
+        const onLevel = fibLevelList(options, drawing.color).some(
+          (level) => Math.abs(y - fibValueAt(points[0].y, points[1].y, level.value, options.reverse)) <= threshold
+        );
+        if (onLevel) return i;
       } else if (drawing.kind === 'brush') {
         for (let k = 1; k < points.length; k++) {
           if (distToSegment(x, y, points[k - 1].x, points[k - 1].y, points[k].x, points[k].y) <= threshold) return i;
