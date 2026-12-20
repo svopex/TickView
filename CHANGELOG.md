@@ -2,6 +2,14 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.11.0
+
+- Klávesové zkratky kreslení jako v TradingView: Alt+T trendová čára, Alt+H / Alt+J
+  horizontální linie / polopřímka, Alt+V svislá, Alt+C kříž, Alt+F Fibonacci,
+  Alt+R obdélník, Alt+X text, Alt+P režim kreslení (nástroj zůstává aktivní).
+- Nástroje BOS a MSB (Čáry → Struktura trhu, Alt+B / Alt+M): vodorovná přerušovaná
+  čára od swingu k průrazu s popiskem BOS / MSB; popisek i barvu lze změnit v Settings.
+
 ## 0.10.1
 
 - Fibonacci se chytí jen za čáry úrovní a trendovou čáru; tažením v prostoru mezi

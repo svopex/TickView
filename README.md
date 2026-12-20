@@ -30,6 +30,10 @@ grafy vykresluje open-source knihovna Lightweight Charts™ od TradingView
 - **Kreslení** – nástroje jako v TradingView (čáry, kanály, Fibonacci, pitchfork, obdélník,
   štětec, text a anotace psané v grafu – poznámka, štítek, špendlík, tabulka…, emoji po kategoriích, Long / Short position, FRVP, měřič, přiblížení oblasti)
   klikem i tažením, magnet, šablony, Settings s náhledem, viditelnost podle timeframu, Cmd/Ctrl+Z.
+  Pro price action nástroje BOS / MSB (vodorovná čára od swingu k průrazu s popiskem)
+  a zkratky Alt+T trend, Alt+H/J/V horizontála/polopřímka/svislá, Alt+C kříž, Alt+F Fibonacci,
+  Alt+R obdélník, Alt+X text, Alt+B BOS, Alt+M MSB; Alt+P (tužka) nechá nástroj aktivní
+  pro kreslení dalších čar bez klikání na lištu.
 - **Watchlist** – více seznamů, sekce, barevné vlaječky, řazení, živé ceny.
 - **Alerty** – na cenu, čáru kresby nebo signál indikátoru; Telegram, webhook,
   toast a zvuk (poslední Webhook URL se předvyplní u dalšího alertu); vyhodnocuje

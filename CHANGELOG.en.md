@@ -2,6 +2,15 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.11.0
+
+- TradingView-style drawing shortcuts: Alt+T trend line, Alt+H / Alt+J horizontal
+  line / ray, Alt+V vertical, Alt+C cross, Alt+F Fibonacci, Alt+R rectangle,
+  Alt+X text, Alt+P drawing mode (tool stays active).
+- BOS and MSB tools (Lines → Market structure, Alt+B / Alt+M): a dashed horizontal
+  line from the swing to the break with a BOS / MSB label; label and color can be
+  changed in Settings.
+
 ## 0.10.1
 
 - Fibonacci can be grabbed only by its level lines and trend line; dragging in the
