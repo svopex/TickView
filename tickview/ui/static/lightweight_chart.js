@@ -633,11 +633,23 @@ window.TickViewChart = (function () {
   }
 
   // Nastaví nadpis tickeru (název, symbol, burza, timeframe, zdroj)
+  // Titulek záložky prohlížeče: aktuální cena a symbol aktivního grafu
+  // („64 250,10 · BTCUSDT · TickView“), aby šla cena sledovat i z jiné záložky
+  function updateTabTitle() {
+    const s = activeState();
+    const info = s && s.symbolInfo;
+    const last = s && s.candles.length ? s.candles[s.candles.length - 1] : null;
+    document.title = info && last
+      ? formatInstrumentPrice(s, last.close) + ' · ' + (info.name || info.symbol) + ' · TickView'
+      : 'TickView';
+  }
+
   function setSymbolInfo(id, info) {
     const s = state.get(id);
     if (!s) return;
     s.symbolInfo = info || null;
     renderLegendTitle(s);
+    if (id === activeId) updateTabTitle();
   }
 
   // Stav dat v nadpisu: 'live' (zelená), 'delayed' (oranžová), 'none' (šedá)
@@ -1543,6 +1555,7 @@ window.TickViewChart = (function () {
       syncDrawingBar();
       updateClock(activeState());
       paintZoomOut();
+      updateTabTitle();
     }
   }
 
@@ -3786,6 +3799,7 @@ window.TickViewChart = (function () {
       }
     });
     renderLegend(s, s.lastCandle);
+    if (id === activeId) updateTabTitle();
     if (indicators) setIndicators(id, indicators);
     // Lupa s mínusem podle nového zobrazení (počet svíček se mohl změnit
     // i beze změny rozsahu)
@@ -3904,6 +3918,7 @@ window.TickViewChart = (function () {
       s.candleSeries.applyOptions({ priceLineColor });
     }
     if (!s.hovering) renderLegend(s, candle);
+    if (id === activeId) updateTabTitle();
   }
 
   // Dávka živých svíček (např. doplněná díra po výpadku + nová svíčka) jedním voláním

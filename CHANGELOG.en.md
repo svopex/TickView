@@ -4,12 +4,8 @@ TickView changes by version, newest first. In the app: About → Changelog.
 
 ## 0.11.0
 
-- TradingView-style drawing shortcuts: Alt+T trend line, Alt+H / Alt+J horizontal
-  line / ray, Alt+V vertical, Alt+C cross, Alt+F Fibonacci, Alt+R rectangle,
-  Alt+X text, Alt+P drawing mode (tool stays active).
-- BOS and MSB tools (Lines → Market structure, Alt+B / Alt+M): a dashed horizontal
-  line from the swing to the break with a BOS / MSB label; label and color can be
-  changed in Settings.
+- The browser tab title shows the current price and symbol of the active chart
+  (e.g. "64,250.10 · BTCUSDT · TickView"), so you can watch the price from another tab.
 
 ## 0.10.1
 
