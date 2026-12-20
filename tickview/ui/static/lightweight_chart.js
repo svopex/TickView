@@ -1099,7 +1099,7 @@ window.TickViewChart = (function () {
       // štětce leží mezi bary, crosshair proto stojí na baru pod kurzorem
       s.overlay.hover = point;
       moveCrosshair(s, isBrush ? snapPoint(s, x, y, 'off') || point : point);
-      s.overlay.previewPoint = point;
+      s.overlay.previewPoint = constrainPoint(s, point);
       // Štětec: body se při tažení přidávají do rozepsané kresby
       if (isBrush && s.overlay.pending) {
         const points = s.overlay.pending.points;
@@ -1339,6 +1339,17 @@ window.TickViewChart = (function () {
         // Cmd+Z / Ctrl+Z vrátí poslední úpravu kreseb aktivního grafu
         event.preventDefault();
         undo(s);
+      } else if (event.altKey && !event.ctrlKey && !event.metaKey && TOOL_SHORTCUTS[event.code]) {
+        // Alt+písmeno vybere kreslicí nástroj jako v TradingView (event.code:
+        // na macOS dává Option+písmeno v event.key jiný znak); Alt+P přepne
+        // režim kreslení (nástroj zůstává aktivní po nakreslení)
+        event.preventDefault();
+        const mode = TOOL_SHORTCUTS[event.code];
+        if (mode === 'pencil') s.finishedQueue.push({ type: 'action', action: 'pencil' });
+        else if (s.overlay.mode !== mode) {
+          closeFlyout();
+          applyTool(s, mode);
+        }
       } else if (event.key === 'Escape') {
         if (s.overlay.mode) exitTool(s);
         for (const other of state.values()) {
@@ -1988,6 +1999,22 @@ window.TickViewChart = (function () {
   function hitIndicator(s, x, y) {
     return hitIndicatorEntries(s, s.chart, overlayMarkerEntries(s), x, y);
   }
+
+  // Klávesové zkratky nástrojů (Alt + klávesa podle event.code); seznam
+  // zkratek v tooltipech lišty drží Python (TOOL_SHORTCUTS v main_window.py)
+  const TOOL_SHORTCUTS = {
+    KeyT: 'trend',
+    KeyH: 'hline',
+    KeyJ: 'hray',
+    KeyV: 'vline',
+    KeyC: 'cross',
+    KeyF: 'fib',
+    KeyR: 'rect',
+    KeyX: 'text',
+    KeyB: 'bos',
+    KeyM: 'msb',
+    KeyP: 'pencil',
+  };
 
   // Zavře pravoklikové menu (pokud existuje)
   function closeContextMenu() {
@@ -4199,6 +4226,41 @@ window.TickViewChart = (function () {
     return false;
   }
 
+  // Nástroje struktury trhu pro price action (BOS = break of structure,
+  // MSB = market structure break): vodorovná přerušovaná trendová čára od
+  // swingu k průrazu s popiskem uprostřed nad čárou; ukládá se jako
+  // trendová čára, takže popisek, barvu i alert lze později změnit
+  const STRUCTURE_TOOLS = {
+    bos: { text: 'BOS', color: '#089981' },
+    msb: { text: 'MSB', color: '#f23645' },
+  };
+
+  // Kresba nástroje struktury trhu (bez bodů): styl výchozí šablony
+  // trendové čáry (šířka, písmo) s barvou, popiskem a přerušovanou čarou nástroje
+  function structureStyle(s, structure) {
+    const tool = STRUCTURE_TOOLS[structure];
+    const base = defaultStyle(s, 'trend');
+    return {
+      kind: 'trend',
+      color: tool.color,
+      text: tool.text,
+      options: Object.assign({}, base.options, {
+        lineStyle: 'dashed',
+        textColor: tool.color,
+        textHAlign: 'center',
+        textVAlign: 'top',
+      }),
+    };
+  }
+
+  // Druhý bod nástroje struktury trhu leží na ceně prvního (vodorovná čára
+  // od swingu); ostatní nástroje bod nemění
+  function constrainPoint(s, point) {
+    const pending = s.overlay.pending;
+    if (!point || !pending || !pending.structure || !pending.points.length) return point;
+    return { time: point.time, price: pending.points[0].price };
+  }
+
   // Počet kliků potřebných pro každý nástroj (1 = jednoklikové, 3 = kanál/pitchfork,
   // ostatní 2); text, sticker a měřič mají vlastní obsluhu
   const DRAWING_CLICKS = {
@@ -4310,7 +4372,9 @@ window.TickViewChart = (function () {
         finishDrawing(s, { kind: kind, points: POSITION_KINDS[kind] ? positionPoints(s, point, kind) : [point] });
         return;
       }
-      s.overlay.pending = { kind: kind, points: [point] };
+      // Nástroj struktury trhu kreslí trendovou čáru (structure = BOS / MSB)
+      const structure = STRUCTURE_TOOLS[kind] ? kind : null;
+      s.overlay.pending = { kind: structure ? 'trend' : kind, structure: structure, points: [point] };
       redrawOverlay(s);
       return;
     }
@@ -4322,7 +4386,7 @@ window.TickViewChart = (function () {
     }
     const points = s.overlay.pending.points;
     // Další body přidáváme, dokud není dosažen počet kliků nástroje
-    points.push(point);
+    points.push(constrainPoint(s, point));
     if (points.length >= needed) {
       finishDrawing(s, s.overlay.pending);
       return;
@@ -4354,7 +4418,9 @@ window.TickViewChart = (function () {
     // Hotové kresby se hromadí ve frontě a backend si je vyzvedává stránkovým
     // timerem přes popAllEvents (DOM eventy z Vue komponenty nejsou spolehlivé;
     // fronta zvládne i více kreseb mezi dvěma ticky)
-    queueNewDrawing(s, { kind: drawing.kind, points: drawing.points });
+    queueNewDrawing(s, drawing.structure
+      ? Object.assign(structureStyle(s, drawing.structure), { points: drawing.points })
+      : { kind: drawing.kind, points: drawing.points });
     if (POSITION_KINDS[drawing.kind]) s.overlay.selected = s.overlay.drawings.length - 1;
     returnToCursor(s);
   }
@@ -4574,14 +4640,18 @@ window.TickViewChart = (function () {
           y >= box.top - threshold && y <= box.bottom + threshold
         ) return i;
       } else if (isFib(drawing)) {
-        // Pás mezi krajními úrovněmi (čáry úrovní i prostor mezi nimi);
-        // prodloužené úrovně sahají až k okraji grafu (nekonečno stačí)
+        // Jen čáry úrovní (prodloužené sahají až k okraji grafu, nekonečno
+        // stačí) a trendová čára; prostor mezi úrovněmi kresbu nechytá,
+        // takže se tam dá grafem posouvat
         if (points.length < 2) continue;
-        const box = fibBounds(s, drawing, points[0], points[1], Infinity, true);
-        if (
-          x >= box.left - threshold && x <= box.right + threshold &&
-          y >= box.top - threshold && y <= box.bottom + threshold
-        ) return i;
+        const options = drawingOptions(s, drawing);
+        if (options.trendLine !== false && distToSegment(x, y, points[0].x, points[0].y, points[1].x, points[1].y) <= threshold) return i;
+        const span = fibSpan(points[0], points[1], options.extend, Infinity);
+        if (x < span.left - threshold || x > span.right + threshold) continue;
+        const onLevel = fibLevelList(options, drawing.color).some(
+          (level) => Math.abs(y - fibValueAt(points[0].y, points[1].y, level.value, options.reverse)) <= threshold
+        );
+        if (onLevel) return i;
       } else if (drawing.kind === 'brush') {
         for (let k = 1; k < points.length; k++) {
           if (distToSegment(x, y, points[k - 1].x, points[k - 1].y, points[k].x, points[k].y) <= threshold) return i;
@@ -7086,7 +7156,11 @@ window.TickViewChart = (function () {
     if (!s.overlay.hidden) {
       const all = [...s.overlay.drawings];
       // Rozepsaná kresba už ve stylu, jaký dostane po dokončení
-      if (s.overlay.pending) all.push({ ...s.overlay.pending, ...defaultStyle(s, s.overlay.pending.kind), preview: true });
+      if (s.overlay.pending) {
+        const pending = s.overlay.pending;
+        const style = pending.structure ? structureStyle(s, pending.structure) : defaultStyle(s, pending.kind);
+        all.push({ ...pending, ...style, preview: true });
+      }
       for (const drawing of all) {
         drawShape(ctx, s, drawing, pane.width, pane.height);
         drawLabel(ctx, s, drawing, pane.width, pane.height);

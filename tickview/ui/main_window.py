@@ -1072,6 +1072,11 @@ async def _build_index(
              {"mode": "hray", "tooltip": tr("Horizontální polopřímka"), "icon": "hray"},
              {"mode": "vline", "tooltip": tr("Svislá linie"), "icon": "vline"},
              {"mode": "cross", "tooltip": tr("Kříž"), "icon": "cross"},
+             # Price action: vodorovná čára od swingu k průrazu s popiskem
+             # (kreslí trendovou čáru, viz STRUCTURE_TOOLS v lightweight_chart.js)
+             {"section": tr("Struktura trhu")},
+             {"mode": "bos", "tooltip": tr("BOS – průraz struktury (vodorovná čára s popiskem)"), "icon": "bos"},
+             {"mode": "msb", "tooltip": tr("MSB – zlom struktury trhu (vodorovná čára s popiskem)"), "icon": "msb"},
              {"section": tr("Kanály")},
              {"mode": "channel", "tooltip": tr("Paralelní kanál (3 kliky)"), "icon": "channel"},
              {"section": tr("Pitchforky")},
@@ -1122,6 +1127,16 @@ async def _build_index(
              {"mode": "measure", "tooltip": tr("Měřič (Δcena, %, bary)"), "icon": "measure"},
          ]},
     ]
+    # Klávesové zkratky nástrojů (Alt + klávesa, jako v TradingView); obsluhu
+    # drží TOOL_SHORTCUTS v lightweight_chart.js, tady se jen připíší k tooltipům
+    TOOL_SHORTCUTS = {
+        "trend": "Alt+T", "hline": "Alt+H", "hray": "Alt+J", "vline": "Alt+V", "cross": "Alt+C",
+        "fib": "Alt+F", "rect": "Alt+R", "text": "Alt+X", "bos": "Alt+B", "msb": "Alt+M",
+    }
+    for _group in DRAWING_GROUPS:
+        for _tool in _group["tools"]:
+            if _tool.get("mode") in TOOL_SHORTCUTS:
+                _tool["tooltip"] += f" ({TOOL_SHORTCUTS[_tool['mode']]})"
     # Samostatná tlačítka nástrojů pod skupinami (jako v TradingView): pravítko
     # (měřič je i ve skupině prognóz s hvězdičkou) a přiblížení oblasti;
     # (režim, tooltip, ikona)
@@ -4384,7 +4399,7 @@ async def _build_index(
                         action_icons = {}
                         for action, tooltip, icon in [
                             ("magnet", tr("Magnet – přichytávání bodů kreseb k O/H/L/C (klik = výběr režimu)"), "magnet"),
-                            ("pencil", tr("Režim kreslení (nástroj zůstává aktivní)"), "pencil"),
+                            ("pencil", tr("Režim kreslení (nástroj zůstává aktivní)") + " (Alt+P)", "pencil"),
                             ("lock", tr("Zamknout kresby"), "lock_open"),
                             ("eye", tr("Skrýt/zobrazit kresby"), "eye"),
                             ("favorites", tr("Zobrazit / skrýt panel oblíbených nástrojů (hvězdička ve flyoutu)"), "star"),

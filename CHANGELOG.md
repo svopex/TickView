@@ -2,16 +2,18 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
-## 0.12.0
-
-- Alpaca stahuje historii z konsolidovaného feedu SIP (ceny a objem ze všech burz USA)
-  místo samotné burzy IEX; bezplatný účet má SIP se zpožděním 15 min, poslední minuty
-  proto doplní IEX. Svíčky Alpaca v cache se jednou stáhnou znovu.
-
 ## 0.11.0
 
-- Yahoo Finance ukazuje u amerických akcií a ETF i pre-market a after-hours (4:00–20:00 ET);
-  přepínač seance RTH / ETH u nich funguje. Intraday svíčky Yahoo v cache se jednou stáhnou znovu.
+- Klávesové zkratky kreslení jako v TradingView: Alt+T trendová čára, Alt+H / Alt+J
+  horizontální linie / polopřímka, Alt+V svislá, Alt+C kříž, Alt+F Fibonacci,
+  Alt+R obdélník, Alt+X text, Alt+P režim kreslení (nástroj zůstává aktivní).
+- Nástroje BOS a MSB (Čáry → Struktura trhu, Alt+B / Alt+M): vodorovná přerušovaná
+  čára od swingu k průrazu s popiskem BOS / MSB; popisek i barvu lze změnit v Settings.
+
+## 0.10.1
+
+- Fibonacci se chytí jen za čáry úrovní a trendovou čáru; tažením v prostoru mezi
+  úrovněmi se posouvá graf a kresba se nehýbe.
 
 ## 0.10.0
 

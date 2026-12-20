@@ -2,16 +2,19 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
-## 0.12.0
-
-- Alpaca downloads history from the consolidated SIP feed (prices and volume from all US exchanges)
-  instead of the IEX exchange alone; the free account gets SIP with a 15-minute delay, so IEX
-  fills in the last minutes. Cached Alpaca candles are downloaded again once.
-
 ## 0.11.0
 
-- Yahoo Finance shows pre-market and after-hours (4:00–20:00 ET) for US stocks and ETFs;
-  the RTH / ETH session switch works for them. Cached Yahoo intraday candles are downloaded again once.
+- TradingView-style drawing shortcuts: Alt+T trend line, Alt+H / Alt+J horizontal
+  line / ray, Alt+V vertical, Alt+C cross, Alt+F Fibonacci, Alt+R rectangle,
+  Alt+X text, Alt+P drawing mode (tool stays active).
+- BOS and MSB tools (Lines → Market structure, Alt+B / Alt+M): a dashed horizontal
+  line from the swing to the break with a BOS / MSB label; label and color can be
+  changed in Settings.
+
+## 0.10.1
+
+- Fibonacci can be grabbed only by its level lines and trend line; dragging in the
+  space between levels pans the chart and no longer moves the drawing.
 
 ## 0.10.0
 

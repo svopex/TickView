@@ -35,6 +35,9 @@ _ICON_PATHS: dict[str, str] = {
     "hray": '<circle cx="7" cy="14" r="1.8"/><path d="M8.8 14H24"/>',
     "vline": '<circle cx="14" cy="14" r="1.8"/><path d="M14 4v8.2M14 15.8V24"/>',
     "cross": '<circle cx="14" cy="14" r="1.8"/><path d="M14 4v8.2M14 15.8V24M4 14h8.2M15.8 14H24"/>',
+    # Struktura trhu: přerušovaná vodorovná čára od swingu a průraz nad / pod ní
+    "bos": '<path d="M4 17h3M9 17h3M14 17h3M19 17h5"/><path d="M4 22l4-5 5 3 4-8 4 2 3-6"/>',
+    "msb": '<path d="M4 11h3M9 11h3M14 11h3M19 11h5"/><path d="M4 6l4 5 5-3 4 8 4-2 3 6"/>',
     # Kanál jako v TradingView: dvě rovnoběžky, každá s kotevním bodem
     # (horní na dolním konci, spodní uprostřed)
     "channel": '<circle cx="8" cy="13" r="1.8"/><circle cx="16" cy="17" r="1.8"/>'
