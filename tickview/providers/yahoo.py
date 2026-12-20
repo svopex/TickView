@@ -17,6 +17,7 @@ from tickview.providers.base import (
     MONTH_TIMEFRAMES,
     SPIKE_NEIGHBORS,
     TIMEFRAME_MS,
+    US_EQUITY_SESSION,
     Candle,
     DataProvider,
     StreamItem,
@@ -215,6 +216,14 @@ class YahooProvider(DataProvider):
                 return tz_name
         return "America/New_York"
 
+    def regular_session(self, symbol: str) -> Optional[tuple[str, str, str]]:
+        """Americké akcie a ETF (symbol bez přípony burzy): svíčky obsahují i
+        pre-market a after-hours, RTH 9:30–16:00 New York. Ostatní instrumenty
+        (zahraniční burzy, indexy, forex, futures, krypto) rozšířené hodiny nemají."""
+        if self.symbol_kind(symbol) == "stock" and "." not in symbol:
+            return US_EQUITY_SESSION
+        return None
+
     async def describe(self, symbol: str) -> dict:
         """Název a burza z vyhledávání Yahoo (blokující volání ve vlákně, cache v paměti)."""
         if symbol in self._describe_cache:
@@ -309,10 +318,13 @@ class YahooProvider(DataProvider):
     ) -> list[Candle]:
         """Zabalí blokující yf.download do vlákna, aby nezdrželo UI smyčku."""
         interval = self.timeframes[timeframe]
+        # prepost: intraday svíčky amerických akcií i z pre-market a after-hours
+        # (4:00–20:00 ET); RTH z nich vybírá filtr seance, denní svíčky to nemění
         kwargs = {
             "interval": interval,
             "auto_adjust": False,
             "progress": False,
+            "prepost": True,
         }
         if period is not None:
             # Polling stahuje jen poslední den/týden, ne celou historii

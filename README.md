@@ -80,14 +80,17 @@ Přehled zdrojů: Settings → Přehled zdrojů dat; hledání nabízí jen při
 |---|---|---|---|
 | Binance | krypto | websocket | nic |
 | Yahoo Finance | akcie, ETF, indexy, forex, futures | polling | nic |
-| Alpaca | americké akcie (IEX) | websocket 1m, jinak polling | API klíče (Basic zdarma) |
+| Alpaca | americké akcie (historie SIP) | websocket 1m (IEX), jinak polling | API klíče (Basic zdarma) |
 | Interactive Brokers | akcie, forex, kovy, CFD, futures | podle předplatného | běžící TWS / IB Gateway |
 | cTrader | forex, kovy, CFD s tick volume | WebSocket | registrace Open API |
 | CFTC | COT report (týdně) | – | nic (app token volitelně) |
 
-- **Yahoo** – zpoždění ~15 min, intraday historie ~60 dní; 1h z 15m, týdny a měsíce z denních svíček, chybné knoty zastřižené.
+- **Yahoo** – zpoždění ~15 min, intraday historie ~60 dní, u akcií z USA i pre-market a after-hours (RTH / ETH); 1h z 15m, týdny a měsíce z denních svíček, chybné knoty zastřižené.
 - **Alpaca** – klíče v Settings → Alpaca nebo v sekci `alpaca` v `config.yaml`,
-  platí po restartu; bez klíčů se zdroj nepřidá.
+  platí po restartu; bez klíčů se zdroj nepřidá. Historie (neadjustovaná) je
+  z konsolidovaného feedu SIP (všechny burzy USA); bezplatný účet ho má se
+  zpožděním 15 min, poslední minuty a živé 1m svíčky jsou proto z IEX
+  a při dalším načtení se nahradí daty ze SIP.
 - **Interactive Brokers** – výchozí `127.0.0.1:7497`, clientId 30 (obsazený →
   zkusí další). Forex `EUR.USD`, kovy a CFD (`XAUUSD`, `IBDE40`…), zahraniční akcie
   s burzou a měnou (`VWCE@IBIS2.EUR`), futures `ES1!` nebo `KOŘEN1!@BURZA` (bez

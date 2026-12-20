@@ -30,7 +30,7 @@ EN = {
     "Nic (app token volitelně)": "Nothing (app token optional)",
     "Americké akcie a ETF": "US stocks and ETFs",
     "Websocket 1m (feed IEX), jinak polling": "Websocket 1m (IEX feed), otherwise polling",
-    "Objem z burzy IEX": "IEX exchange volume",
+    "Historie ze všech burz (SIP), posledních 15 min z IEX": "History from all exchanges (SIP), last 15 min from IEX",
     "Zdarma – API klíče (účet Basic)": "Free – API keys (Basic account)",
     "Akcie, forex, kovy, CFD, futures": "Stocks, forex, metals, CFDs, futures",
     "Podle předplatného dat": "Depends on data subscriptions",

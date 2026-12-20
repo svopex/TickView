@@ -494,8 +494,9 @@ class DataProvider(ABC):
     supports_stream: bool = False
     # True = živý stream (websocket), False = polling/zpožděná data (štítek v UI)
     is_live: bool = False
-    # O kolik se zdroj zpožďuje za skutečností (ms); úsek před současností
-    # kratší než tato doba cache nepovažuje za kompletně stažený
+    # Úsek před současností (ms), jehož svíčky se u zdroje ještě mohou změnit
+    # (zpožděná data, u Alpaca IEX nahrazovaný SIP); cache ho nepovažuje
+    # za kompletně stažený
     data_delay_ms: int = 0
     timeframes: dict[str, str] = {}
     # Timeframy, které zdroj nemá nativně a skládají se z kratších:
