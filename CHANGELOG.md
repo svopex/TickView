@@ -2,6 +2,12 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.12.0
+
+- Alpaca stahuje historii z konsolidovaného feedu SIP (ceny a objem ze všech burz USA)
+  místo samotné burzy IEX; bezplatný účet má SIP se zpožděním 15 min, poslední minuty
+  proto doplní IEX. Svíčky Alpaca v cache se jednou stáhnou znovu.
+
 ## 0.11.0
 
 - Yahoo Finance ukazuje u amerických akcií a ETF i pre-market a after-hours (4:00–20:00 ET);

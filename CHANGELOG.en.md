@@ -2,6 +2,12 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.12.0
+
+- Alpaca downloads history from the consolidated SIP feed (prices and volume from all US exchanges)
+  instead of the IEX exchange alone; the free account gets SIP with a 15-minute delay, so IEX
+  fills in the last minutes. Cached Alpaca candles are downloaded again once.
+
 ## 0.11.0
 
 - Yahoo Finance shows pre-market and after-hours (4:00–20:00 ET) for US stocks and ETFs;

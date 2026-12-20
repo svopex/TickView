@@ -66,7 +66,7 @@ SOURCES: tuple[SourceCard, ...] = (
     ),
     SourceCard(
         "Alpaca", "show_chart", False,
-        N_("Americké akcie a ETF"), N_("Websocket 1m (feed IEX), jinak polling"), N_("Objem z burzy IEX"),
+        N_("Americké akcie a ETF"), N_("Websocket 1m (feed IEX), jinak polling"), N_("Historie ze všech burz (SIP), posledních 15 min z IEX"),
         N_("Zdarma – API klíče (účet Basic)"),
     ),
     SourceCard(

@@ -848,7 +848,8 @@ class YahooHistoryTest(unittest.IsolatedAsyncioTestCase):
             path = Path(tmp) / "test.db"
             cache = KlineCache(path)
             await cache.init()
-            for source, timeframe in (("yahoo", "1h"), ("yahoo", "15m"), ("yahoo", "1D"), ("binance", "1h")):
+            for source, timeframe in (("yahoo", "1h"), ("yahoo", "15m"), ("yahoo", "1D"), ("binance", "1h"),
+                                      ("alpaca", "1D")):
                 await cache.store(source, "AAPL", timeframe, [make_candle(1_800_000)])
                 await cache.add_fetched_range(source, "AAPL", timeframe, 0, 1_800_000)
             await cache.close()
@@ -862,6 +863,9 @@ class YahooHistoryTest(unittest.IsolatedAsyncioTestCase):
             # Intraday svíčky Yahoo bez pre-market a after-hours (verze 5)
             self.assertEqual(await cache.load("yahoo", "AAPL", "15m"), [])
             self.assertEqual(await cache.fetched_ranges("yahoo", "AAPL", "15m"), [])
+            # Alpaca stažená dřív jen z IEX (verze 6) – všechny timeframy
+            self.assertEqual(await cache.load("alpaca", "AAPL", "1D"), [])
+            self.assertEqual(await cache.fetched_ranges("alpaca", "AAPL", "1D"), [])
             # Ostatní timeframy a zdroje zůstanou
             self.assertEqual(len(await cache.load("yahoo", "AAPL", "1D")), 1)
             self.assertEqual(len(await cache.load("binance", "AAPL", "1h")), 1)

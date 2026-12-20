@@ -1,5 +1,8 @@
 """Datový zdroj Alpaca (americké akcie/ETF): REST data API + websocket IEX.
 
+Historie se stahuje z konsolidovaného feedu SIP (všechny burzy USA). Bezplatný
+účet (Basic) smí SIP jen se zpožděním 15 min, poslední minuty proto doplní IEX.
+
 Zdroj je volitelný: aktivuje se jen když jsou v config.yaml (sekce "alpaca")
 uložené klíče (api_key + secret). Aplikace je read-only, obchodní API
 (paper-api) se používá jen pro seznam instrumentů.
@@ -17,6 +20,7 @@ import websockets
 from tickview.config import load_config
 from tickview.i18n import tr
 from tickview.providers.base import (
+    TIMEFRAME_MS,
     US_EQUITY_SESSION,
     Candle,
     DataProvider,
@@ -24,6 +28,9 @@ from tickview.providers.base import (
     RateLimiter,
     StreamItem,
     SymbolInfo,
+    poll_latest_candles,
+    poll_seconds_for,
+    utc_now_ms,
 )
 
 # Výchozí Trading API endpoint (papírový účet)
@@ -36,10 +43,19 @@ ASSETS_TTL_S = 24 * 3600
 BARS_PAGE_LIMIT = 1000
 # Horní mez čekání mezi pokusy o znovupřipojení websocketu
 WS_MAX_BACKOFF_S = 30.0
+# Bezplatný účet smí SIP jen s koncem dotazu aspoň 15 min starým (s rezervou)
+SIP_DELAY_MS = 16 * 60_000
+# Stav přístupu k historii SIP: zatím nezjištěno / celý (předplatné) /
+# se zpožděním 15 min (bezplatný účet Basic)
+SIP_UNKNOWN, SIP_FULL, SIP_DELAYED = "unknown", "full", "delayed"
+
+
+class SipNotPermitted(Exception):
+    """Účet nesmí dotazovat data SIP z požadovaného intervalu (chybí předplatné)."""
 
 
 class AlpacaProvider(DataProvider):
-    """Alpaca – americké akcie a ETF; živá data přes IEX websocket (zdarma)."""
+    """Alpaca – americké akcie a ETF; historie ze SIP, živá data přes IEX websocket (zdarma)."""
 
     id = "alpaca"
     name = "Alpaca"
@@ -83,6 +99,13 @@ class AlpacaProvider(DataProvider):
         self._assets_loaded_at = 0.0
         # Jedno sdílené websocket spojení pro všechny 1m streamy (limit účtu)
         self._hub = _BarHub(self._key, self._secret)
+        # Přístup k historii SIP se zjistí prvním dotazem sahajícím do současnosti
+        self._sip_access = SIP_UNKNOWN
+
+    @property
+    def data_delay_ms(self) -> int:
+        """Posledních 15 min je u bezplatného účtu z IEX – cache je pak stáhne znovu ze SIP."""
+        return 0 if self._sip_access == SIP_FULL else SIP_DELAY_MS
 
     @property
     def configured(self) -> bool:
@@ -239,7 +262,64 @@ class AlpacaProvider(DataProvider):
     async def history(
         self, symbol: str, timeframe: str, start_ms: int, end_ms: int
     ) -> list[Candle]:
-        """Stáhne historii svíček po stránkách (feed IEX pro bezplatný účet)."""
+        """Stáhne historii svíček: ze SIP, poslední minuty bez předplatného z IEX.
+
+        Bez předplatného (Algo Trader Plus) Alpaca vrací SIP jen do doby před
+        15 minutami; svíčky, které do té doby neskončily (rozpracovaná denní,
+        hodinová…), a zbytek intervalu doplní IEX, aby graf nezaostával.
+        """
+        recent_start = utc_now_ms() - SIP_DELAY_MS
+        # Neznámý přístup: interval sahající do posledních 15 min zkusíme celý
+        # ze SIP – projde jen s předplatným (to se pak už nezkouší znovu)
+        if self._sip_access == SIP_FULL or (self._sip_access == SIP_UNKNOWN and end_ms > recent_start):
+            try:
+                candles = await self._fetch_bars(symbol, timeframe, start_ms, end_ms, "sip")
+                self._sip_access = SIP_FULL
+                return candles
+            except SipNotPermitted:
+                self._sip_access = SIP_DELAYED
+        # Bezplatný účet: ze SIP jen svíčky uzavřené před hranicí 15 min
+        # (otevření nejpozději krok před ní), od další svíčky z IEX
+        sip_end = min(end_ms, recent_start - TIMEFRAME_MS[timeframe])
+        requests = []
+        if sip_end >= start_ms:
+            requests.append(self._fetch_bars(symbol, timeframe, start_ms, sip_end, "sip"))
+        iex_start = max(start_ms, sip_end + 1)
+        if iex_start <= end_ms:
+            requests.append(self._fetch_bars(symbol, timeframe, iex_start, end_ms, "iex"))
+        # Oba úseky na sobě nezávisí – stahují se souběžně, výsledek je seřazený
+        parts = await asyncio.gather(*requests)
+        return [candle for part in parts for candle in part]
+
+    def _poll_history(self, symbol: str, timeframe: str) -> AsyncIterator[StreamItem]:
+        """Živé svíčky vyšších timeframů pollingem; bez předplatného rovnou z IEX.
+
+        Polling potřebuje jen poslední svíčky, které by ze SIP byly 15 min staré;
+        uzavřené svíčky z IEX při příštím načtení historie nahradí SIP.
+        """
+        if self._sip_access == SIP_FULL:
+            return super()._poll_history(symbol, timeframe)
+        step_ms = TIMEFRAME_MS[timeframe]
+
+        async def fetch_latest() -> list[Candle]:
+            # Poslední tři svíčky stačí pro detekci nové/rozpracované svíčky
+            now_ms = utc_now_ms()
+            return await self._fetch_bars(symbol, timeframe, now_ms - 3 * step_ms, now_ms, "iex")
+
+        return poll_latest_candles(fetch_latest, poll_seconds_for(timeframe))
+
+    async def _fetch_bars(
+        self, symbol: str, timeframe: str, start_ms: int, end_ms: int, feed: str
+    ) -> list[Candle]:
+        """Stáhne svíčky intervalu z jednoho feedu po stránkách.
+
+        Parametry:
+            symbol, timeframe: instrument a timeframe (kanonický název).
+            start_ms, end_ms: interval otevření svíček (UTC ms, včetně).
+            feed: "sip" (všechny burzy) nebo "iex" (jen burza IEX).
+
+        Vyhazuje SipNotPermitted, když účet nesmí SIP z tohoto intervalu.
+        """
         candles: list[Candle] = []
         page_token: Optional[str] = None
         for _ in range(200):
@@ -249,13 +329,22 @@ class AlpacaProvider(DataProvider):
                 "start": self._iso(start_ms),
                 "end": self._iso(end_ms),
                 "limit": BARS_PAGE_LIMIT,
+                # Neadjustované ceny (bez úprav o splity a dividendy)
                 "adjustment": "raw",
-                # Bez feed=iex vrací bezplatný účet 403 (SIP je placený)
-                "feed": "iex",
+                # Bez výslovného feedu vrací bezplatný účet jen IEX
+                "feed": feed,
             }
             if page_token:
                 params["page_token"] = page_token
-            data = await self._request(f"{DATA_BASE_URL}/v2/stocks/bars", params=params)
+            try:
+                data = await self._request(f"{DATA_BASE_URL}/v2/stocks/bars", params=params)
+            except httpx.HTTPStatusError as exc:
+                # Chybějící předplatné SIP hlásí Alpaca zprávou „subscription does
+                # not permit querying recent SIP data“; jiné chyby (např. neplatné
+                # klíče) propadnou dál
+                if feed == "sip" and "subscription" in exc.response.text.lower():
+                    raise SipNotPermitted(exc.response.text) from exc
+                raise
             for bar in (data.get("bars") or {}).get(symbol, []):
                 candles.append(
                     Candle(
