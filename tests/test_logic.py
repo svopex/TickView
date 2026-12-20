@@ -831,6 +831,16 @@ class YahooHistoryTest(unittest.IsolatedAsyncioTestCase):
             await provider.history("AAPL", "1D", self.NOW_MS - 1000 * day_ms, self.NOW_MS)
             start = download.call_args.kwargs["start"]
             self.assertEqual(int(start.timestamp() * 1000), self.NOW_MS - 1000 * day_ms)
+            # Svíčky i z pre-market a after-hours
+            self.assertTrue(download.call_args.kwargs["prepost"])
+
+    def test_regular_session(self) -> None:
+        # Filtr RTH jen u amerických akcií a ETF; zahraniční burzy, indexy, forex, futures a krypto bez něj
+        provider = YahooProvider()
+        for symbol in ("AAPL", "SPY", "BRK-B"):
+            self.assertEqual(provider.regular_session(symbol), ("America/New_York", "09:30", "16:00"))
+        for symbol in ("VWRL.L", "SAP.DE", "^GSPC", "EURUSD=X", "GC=F", "BTC-USD"):
+            self.assertIsNone(provider.regular_session(symbol))
 
     async def test_old_hour_candles_dropped_from_cache(self) -> None:
         # Databáze starší verze (user_version 1) s nativními 1h svíčkami Yahoo v :30
@@ -838,7 +848,7 @@ class YahooHistoryTest(unittest.IsolatedAsyncioTestCase):
             path = Path(tmp) / "test.db"
             cache = KlineCache(path)
             await cache.init()
-            for source, timeframe in (("yahoo", "1h"), ("yahoo", "1D"), ("binance", "1h")):
+            for source, timeframe in (("yahoo", "1h"), ("yahoo", "15m"), ("yahoo", "1D"), ("binance", "1h")):
                 await cache.store(source, "AAPL", timeframe, [make_candle(1_800_000)])
                 await cache.add_fetched_range(source, "AAPL", timeframe, 0, 1_800_000)
             await cache.close()
@@ -849,6 +859,9 @@ class YahooHistoryTest(unittest.IsolatedAsyncioTestCase):
             await cache.init()
             self.assertEqual(await cache.load("yahoo", "AAPL", "1h"), [])
             self.assertEqual(await cache.fetched_ranges("yahoo", "AAPL", "1h"), [])
+            # Intraday svíčky Yahoo bez pre-market a after-hours (verze 5)
+            self.assertEqual(await cache.load("yahoo", "AAPL", "15m"), [])
+            self.assertEqual(await cache.fetched_ranges("yahoo", "AAPL", "15m"), [])
             # Ostatní timeframy a zdroje zůstanou
             self.assertEqual(len(await cache.load("yahoo", "AAPL", "1D")), 1)
             self.assertEqual(len(await cache.load("binance", "AAPL", "1h")), 1)

@@ -2,6 +2,11 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.11.0
+
+- Yahoo Finance shows pre-market and after-hours (4:00–20:00 ET) for US stocks and ETFs;
+  the RTH / ETH session switch works for them. Cached Yahoo intraday candles are downloaded again once.
+
 ## 0.10.0
 
 - A new alert pre-fills the Webhook URL (and whether it is on) from the last saved alert.

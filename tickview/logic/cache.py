@@ -181,6 +181,19 @@ CREATE INDEX IF NOT EXISTS idx_drawings_layout ON drawings (layout);
 # Předpona zdroje (sloupec source) kreseb session replaye
 REPLAY_SOURCE_PREFIX = "replay-"
 
+# Jednorázové mazání svíček Yahoo z cache: (verze schématu, podmínka SQL na timeframe).
+# Seznamy timeframů jsou pevné – migrace musí dělat totéž i po budoucích změnách konstant.
+#   2: 1h svíčky byly nativní (u akcií z USA od :30), teď se skládají z 15m na celé hodiny
+#   3: týdny začínaly dnem začátku dotazu (chybná maxima), teď od pondělí
+#   4: týdny a měsíce byly nativní (chybné ceny v týdnech se svátkem), teď z 1D
+#   5: intraday svíčky byly jen z hlavní seance, teď i s pre-market a after-hours
+_YAHOO_DROPS = (
+    (2, "timeframe = '1h'"),
+    (3, "timeframe = '1W'"),
+    (4, "timeframe IN ('1W', '1M', '3M', '6M', '12M')"),
+    (5, "timeframe NOT IN ('1D', '1W', '1M', '3M', '6M', '12M')"),
+)
+
 
 def replay_drawing_source(session_id: int) -> str:
     """Zdroj (sloupec source) kreseb session replaye – kresby replaye jsou oddělené od živých."""
@@ -258,28 +271,13 @@ class KlineCache:
                 "low = clean_float32_price(low), close = clean_float32_price(close) WHERE source = 'yahoo'"
             )
             self._conn.execute("PRAGMA user_version = 1")
-        # Jednorázově (verze 2): 1h svíčky Yahoo se dřív ukládaly nativní,
-        # u akcií z USA s otevřením v :30; teď se skládají z 15m na celé hodiny,
-        # takže staré svíčky i záznamy o stažených úsecích zahodíme
-        if schema_version < 2:
-            for table in ("klines", "fetched_ranges"):
-                self._conn.execute(f"DELETE FROM {table} WHERE source = 'yahoo' AND timeframe = '1h'")
-            self._conn.execute("PRAGMA user_version = 2")
-        # Jednorázově (verze 3): týdenní svíčky Yahoo se stahovaly od dne začátku
-        # dotazu (např. čtvrteční týdny s chybnými maximy); teď od pondělí, staré
-        # svíčky i záznamy o stažených úsecích proto zahodíme
-        if schema_version < 3:
-            for table in ("klines", "fetched_ranges"):
-                self._conn.execute(f"DELETE FROM {table} WHERE source = 'yahoo' AND timeframe = '1W'")
-            self._conn.execute("PRAGMA user_version = 3")
-        # Jednorázově (verze 4): týdenní a měsíční svíčky Yahoo se dřív stahovaly
-        # nativní (chybné ceny v týdnech se svátkem); teď se skládají z 1D
-        if schema_version < 4:
-            for table in ("klines", "fetched_ranges"):
-                self._conn.execute(
-                    f"DELETE FROM {table} WHERE source = 'yahoo' AND timeframe IN ('1W', '1M', '3M', '6M', '12M')"
-                )
-            self._conn.execute("PRAGMA user_version = 4")
+        # Jednorázově (verze 2–5): svíčky Yahoo stažené dřív jinak se zahodí
+        # i se záznamy o stažených úsecích a stáhnou se znovu (viz _YAHOO_DROPS)
+        for version, condition in _YAHOO_DROPS:
+            if schema_version < version:
+                for table in ("klines", "fetched_ranges"):
+                    self._conn.execute(f"DELETE FROM {table} WHERE source = 'yahoo' AND {condition}")
+                self._conn.execute(f"PRAGMA user_version = {version}")
         # Bez seznamů (první spuštění nebo databáze s jediným watchlistem):
         # vytvoříme výchozí seznam a převedeme do něj symboly původní tabulky
         if self._conn.execute("SELECT COUNT(*) FROM watchlists").fetchone()[0] == 0:

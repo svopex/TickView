@@ -2,6 +2,11 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.11.0
+
+- Yahoo Finance ukazuje u amerických akcií a ETF i pre-market a after-hours (4:00–20:00 ET);
+  přepínač seance RTH / ETH u nich funguje. Intraday svíčky Yahoo v cache se jednou stáhnou znovu.
+
 ## 0.10.0
 
 - Nový alert předvyplní Webhook URL (a její zapnutí) z naposledy uloženého alertu.
