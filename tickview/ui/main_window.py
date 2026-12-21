@@ -5036,7 +5036,8 @@ async def _build_index(
     # Dialog vytvoření / úpravy alertu (jako „Create alert on …“ v TradingView)
     with ui.dialog() as alert_dialog, ui.card().classes("tv-settings alert-dialog"):
         alert_dialog_title = settings_header(alert_dialog, "Create alert")
-        with ui.grid(columns="110px 1fr").classes("alert-grid w-full"):
+        # Druhý sloupec minmax(0, 1fr): dlouhý text ve výběru se ořízne, místo aby roztáhl dialog
+        with ui.grid(columns="110px minmax(0, 1fr)").classes("alert-grid w-full"):
             ui.label("Condition").classes("alert-label")
             with ui.column().classes("alert-field"):
                 # Zdroj podmínky jako v TradingView: cena symbolu, nebo indikátor v grafu

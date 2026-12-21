@@ -2,6 +2,10 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.12.1
+
+- Dialog alertu se vejde do okna i s dlouhým názvem zdroje podmínky (bez vodorovného posuvníku).
+
 ## 0.12.0
 
 - Alpaca stahuje historii z konsolidovaného feedu SIP (ceny a objem ze všech burz USA)

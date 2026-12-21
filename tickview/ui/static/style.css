@@ -2016,8 +2016,9 @@
 
 /* ---------- Alerty ---------- */
 
+/* Šířka pro nejdelší zdroj podmínky (např. „Svopex Levels – uložené v alertu…“) */
 .alert-dialog {
-  width: 520px;
+  width: 560px;
 }
 
 .alert-grid {

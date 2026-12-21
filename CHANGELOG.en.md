@@ -2,6 +2,10 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.12.1
+
+- The alert dialog fits the window even with a long condition source name (no horizontal scrollbar).
+
 ## 0.12.0
 
 - Alpaca downloads history from the consolidated SIP feed (prices and volume from all US exchanges)
