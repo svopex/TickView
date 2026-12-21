@@ -493,6 +493,8 @@ async def _build_index(
     # Objekt stránky pro grafy rozložení (společné nastavení a hlášení stavu)
     page = SimpleNamespace(
         cache=cache, state=state, show_status=pane_status, badge_changed=badge_changed,
+        # Scanner: graf mu předává signály svého symbolu (řádek tabulky odpovídá grafu)
+        scanner=scanner,
         pane_slot=panes.index,
         # Id aktivního uloženého rozložení – kresby patří k symbolu v rámci rozložení
         drawing_layout=lambda: active_saved_layout(state["saved_layouts"])["id"],

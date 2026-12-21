@@ -358,8 +358,33 @@ class ChartPane:
         ctx, pending = datafeeds.attach_cached(ctx, pairs)
         if pending:
             datafeeds.load_in_background(pending, self._indicator_data_loaded)
-        payload = await asyncio.to_thread(compute_indicators, indicators, candles, ctx)
+        signals: dict[str, list] = {}
+        chart_key = (self.provider_id, self.symbol, self.timeframe)
+        payload = await asyncio.to_thread(compute_indicators, indicators, candles, ctx, signals)
+        # Během výpočtu se mohl přepnout symbol nebo timeframe – signály patří k původnímu
+        if chart_key == (self.provider_id, self.symbol, self.timeframe):
+            self._share_signals(indicators, candles, signals)
         return seq, payload
+
+    def _share_signals(self, indicators: list[dict], candles: list[Candle], signals: dict[str, list]) -> None:
+        """Předá signály instancí scanneru, aby řádek symbolu grafu v tabulce odpovídal grafu.
+
+        Scanner sám přepočítává jednou za minutu, graf průběžně – signál na
+        běžící svíčce by se jinak v tabulce a grafu rozcházel. Graf v replayi
+        (minulost) a graf jen s hlavní seancí (scanner počítá se všemi
+        svíčkami) se nepředávají.
+
+        Parametry:
+            indicators: instance indikátorů, nad kterými se počítalo.
+            candles: svíčky výpočtu.
+            signals: signály instancí {id instance: [Signal]} (compute_indicators).
+        """
+        scanner = getattr(self.page, "scanner", None)
+        if scanner is None or self.closed or self.replay_shown or not candles \
+                or not self.provider_id or not self.symbol or self.active_session() is not None:
+            return
+        instances = [(spec, signals[spec["id"]]) for spec in indicators if spec["id"] in signals]
+        scanner.update_from_chart(self.provider_id, self.symbol, self.timeframe, instances, candles[-1].open_time)
 
     async def _indicator_data_loaded(self) -> None:
         # Externí data indikátorů se načetla na pozadí – přepočet s nimi

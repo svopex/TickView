@@ -145,6 +145,32 @@ def symbol_row(source: str, symbol: str, signals: list, bars: int, last_open_ms:
     return row
 
 
+def chart_row_applies(rows: list[dict], row: dict) -> bool:
+    """Smí řádek přepočtený v grafu překrýt v tabulce řádek z výsledku scanneru?
+
+    Symbol musí být mezi řádky úlohy a řádek nesmí být ze starší svíčky (graf
+    se zpožděnými daty nepřekryje čerstvější výsledek scanneru).
+
+    Parametry:
+        rows: řádky posledního výsledku úlohy.
+        row: řádek symbolu z grafu (symbol_row).
+    """
+    for old in rows:
+        if old["key"] == row["key"]:
+            return old["last_open"] is None or (row["last_open"] is not None and row["last_open"] >= old["last_open"])
+    return False
+
+
+def overlay_rows(rows: list[dict], chart_rows: dict[str, dict]) -> list[dict]:
+    """Řádky výsledku scanneru, kde mají grafy čerstvější přepočet, nahrazené řádky z grafu.
+
+    Parametry:
+        rows: řádky posledního výsledku úlohy.
+        chart_rows: řádky z grafů podle klíče řádku ("zdroj:SYMBOL").
+    """
+    return [chart_rows.get(row["key"], row) for row in rows]
+
+
 def error_row(source: str, symbol: str, message: str) -> dict:
     """Řádek scanneru pro symbol, který se nepodařilo spočítat."""
     row = symbol_row(source, symbol, [], 0, None)

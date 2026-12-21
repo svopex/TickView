@@ -5,7 +5,8 @@ v rozložení grafů (viz logic.scanner.make_job). ScannerService každou úlohu
 přepočítá jednou za SCAN_INTERVAL_S (novou úlohu hned): pro každý symbol ze
 vstupů stáhne historii timeframu scanu (přes cache, ze sítě jen chybějící
 úsek a rozpracovanou svíčku), spočítá indikátor a výsledek ohlásí otevřeným
-stránkám (tabulka v grafu). Každých CHECK_INTERVAL_S kontroluje alert před
+stránkám (tabulka v grafu); řádek symbolu zobrazeného v grafu průběžně
+překrývá přepočet grafu (update_from_chart). Každých CHECK_INTERVAL_S kontroluje alert před
 zavřením svíčky; před odesláním si výsledky obnoví, aby zpráva odpovídala
 aktuálním datům. Zpráva odejde přes aktivní alerty na indikátor úlohy
 s podmínkou alert_call (jako „Any alert() function call“ v TradingView),
@@ -27,10 +28,13 @@ from tickview.logic.scanner import (
     CloseAlertWindow,
     alert_message,
     bar_hits,
+    chart_row_applies,
     current_bar_close,
     error_row,
     layout_jobs,
+    make_job,
     overview_payload,
+    overlay_rows,
     symbol_row,
 )
 from tickview.providers import get_provider
@@ -62,6 +66,8 @@ class _JobState:
         rescanned_close: zavření svíčky, po kterém už proběhl přepočet (při
             zavřeném trhu se nepřepočítává dokola).
         progress_emitted: monotonic čas poslední události o průběhu.
+        chart_rows: řádky přepočtené v grafech se symbolem úlohy (klíč řádku ->
+            řádek); jen pro tabulku, alert počítá z results; přepočet je smaže.
     """
 
     results: Optional[dict] = None
@@ -69,6 +75,7 @@ class _JobState:
     window: CloseAlertWindow = field(default_factory=CloseAlertWindow)
     rescanned_close: Optional[int] = None
     progress_emitted: float = 0.0
+    chart_rows: dict[str, dict] = field(default_factory=dict)
 
 
 class ScannerService(Listeners):
@@ -131,7 +138,43 @@ class ScannerService(Listeners):
         if key is None:
             return None
         state = self._states[key]
-        return overview_payload(self.jobs[key], state.results, state.progress)
+        results = state.results
+        if results and state.chart_rows:
+            # Řádky symbolů zobrazených v grafech podle jejich průběžného přepočtu
+            results = {**results, "rows": overlay_rows(results["rows"], state.chart_rows)}
+        return overview_payload(self.jobs[key], results, state.progress)
+
+    def update_from_chart(self, source: str, symbol: str, timeframe: str, instances: list[tuple[dict, list]],
+                          last_open_ms: int) -> bool:
+        """Řádek symbolu v tabulce podle signálů spočítaných v grafu (graf se přepočítává
+        průběžně, scanner jen jednou za SCAN_INTERVAL_S – tabulka tak odpovídá grafu).
+
+        Platí jen pro instance, které jsou úlohou scanneru s timeframem scanu
+        shodným s timeframem grafu a se symbolem grafu mezi symboly úlohy.
+        Řádek z grafu jen překrývá výsledek v tabulce; alert dál počítá
+        z vlastního přepočtu scanneru.
+
+        Parametry:
+            source, symbol, timeframe: symbol a timeframe grafu.
+            instances: [(instance indikátoru grafu {"kind", "params", …}, její signály)].
+            last_open_ms: otevření poslední svíčky grafu (ms UTC).
+
+        Vrací True, když se některý řádek tabulky změnil (stránky dostanou událost).
+        """
+        changed = False
+        for spec, signals in instances:
+            job, _table = make_job(spec, source, timeframe)
+            state = self._states.get(job["key"]) if job else None
+            if state is None or state.results is None or job["config"]["timeframe"] != timeframe:
+                continue
+            row = symbol_row(source, symbol, signals, job["config"]["bars"], last_open_ms)
+            if not chart_row_applies(state.results["rows"], row) or state.chart_rows.get(row["key"]) == row:
+                continue
+            state.chart_rows[row["key"]] = row
+            changed = True
+        if changed:
+            self._emit({"type": "scanner_updated"})
+        return changed
 
     # ---------- smyčka ----------
 
@@ -170,6 +213,8 @@ class ScannerService(Listeners):
             if state is None:
                 return None
             state.results = {"rows": rows, "scanned_at": utc_now_ms()}
+            # Čerstvý přepočet nahrazuje i řádky z grafů (grafy je při dalším přepočtu obnoví)
+            state.chart_rows = {}
             self._emit({"type": "scanner_updated"})
             return state.results
 

@@ -2,6 +2,11 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.12.2
+
+- Řádek tabulky scanneru pro symbol zobrazený v grafu se přepočítává spolu s grafem, takže signál
+  na běžící svíčce v tabulce odpovídá grafu (dřív se tabulka obnovovala jen jednou za minutu).
+
 ## 0.12.1
 
 - Dialog alertu se vejde do okna i s dlouhým názvem zdroje podmínky (bez vodorovného posuvníku).

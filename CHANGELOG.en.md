@@ -2,6 +2,11 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.12.2
+
+- The scanner table row for the symbol shown in the chart is recalculated together with the chart, so a signal
+  on the running candle in the table matches the chart (the table used to refresh only once a minute).
+
 ## 0.12.1
 
 - The alert dialog fits the window even with a long condition source name (no horizontal scrollbar).

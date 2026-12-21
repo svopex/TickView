@@ -25,6 +25,8 @@ from tickview.logic.scanner import (
     layout_jobs,
     make_job,
     overview_payload,
+    chart_row_applies,
+    overlay_rows,
     parse_symbol,
     status_kind,
     status_text,
@@ -198,6 +200,18 @@ class ScannerLogicTest(unittest.TestCase):
         self.assertEqual(visible_rows([row, quiet], True), [row])
         self.assertEqual(len(visible_rows([row, quiet], False)), 2)
         self.assertEqual(bar_hits([row, empty, quiet]), [("EURUSD", "SHORT"), ("GBPUSD", "SHORT")])
+
+    def test_chart_rows(self) -> None:
+        rows = [symbol_row("y", "A", [], 2, 1000), symbol_row("y", "B", [Signal(0, "short", 0)], 2, 1000)]
+        chart_b = symbol_row("y", "B", [], 2, 1000)
+        # Řádek z grafu platí pro symbol úlohy z téže nebo novější svíčky, ne pro jiný symbol nebo starší svíčku
+        self.assertTrue(chart_row_applies(rows, chart_b))
+        self.assertTrue(chart_row_applies(rows, symbol_row("y", "B", [], 2, 2000)))
+        self.assertFalse(chart_row_applies(rows, symbol_row("y", "C", [], 2, 1000)))
+        self.assertFalse(chart_row_applies(rows, symbol_row("y", "B", [], 2, 999)))
+        # Překryv nahradí jen řádek symbolu z grafu, původní řádky zůstanou
+        self.assertEqual([row["short"] for row in overlay_rows(rows, {chart_b["key"]: chart_b})], [None, None])
+        self.assertEqual(rows[1]["short"], 0)
 
     def test_bar_close_and_message(self) -> None:
         rows = [{"last_open": 3_600_000}, {"last_open": 7_200_000}, {"last_open": None}]
@@ -381,6 +395,39 @@ class ScannerServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.engine.sent), 1)
         self.assertIn("HIT LONG", self.engine.sent[0]["message"])
         self.assertEqual((self.engine.sent[0]["alert_id"], self.engine.sent[0]["symbol"]), (7, "Scanner Signals"))
+
+
+    async def test_update_from_chart(self) -> None:
+        # Graf se symbolem úlohy a timeframem scanu překryje řádek tabulky svými signály
+        params = FakeSignals().normalize_params({"scan_alert": False})
+        spec = {"id": "i1", "kind": FakeSignals.id, "params": params, "visible": True}
+        self.scanner.set_layout({"panes": [{"symbol": "fake:EURUSD", "timeframe": "1h", "indicators": [spec]}]})
+        job = next(iter(self.scanner.jobs.values()))
+        events: list[dict] = []
+        self.scanner.add_listener(events.append)
+        # Bez výsledku scanneru se nic nepřekrývá
+        self.assertFalse(self.scanner.update_from_chart("fake", "HIT", "1h", [(spec, [])], 10**15))
+        await self.scanner.scan(job)
+        events.clear()
+        last_open = self.scanner.result(job["key"])["rows"][0]["last_open"]
+        self.assertTrue(self.scanner.update_from_chart("fake", "HIT", "1h", [(spec, [])], last_open))
+        self.assertEqual(events, [{"type": "scanner_updated"}])
+        # Tabulka ukazuje řádek z grafu (HIT bez signálu se při „jen se signálem“ skryje),
+        # výsledek pro alert zůstává z přepočtu scanneru
+        self.assertNotIn("HIT", [row["symbol"] for row in self.scanner.table(0)["rows"]])
+        hit = self.scanner.result(job["key"])["rows"][0]
+        self.assertEqual((hit["long"], hit["short"]), (0, 1))
+        # Jiný timeframe, symbol mimo úlohu, jiné parametry výpočtu nebo stejný stav = beze změny
+        short = [Signal(0, "short", 0)]
+        self.assertFalse(self.scanner.update_from_chart("fake", "HIT", "4h", [(spec, short)], last_open))
+        self.assertFalse(self.scanner.update_from_chart("fake", "OTHER", "1h", [(spec, short)], last_open))
+        other = {**spec, "params": {**params, "length": 9}}
+        self.assertFalse(self.scanner.update_from_chart("fake", "HIT", "1h", [(other, short)], last_open))
+        self.assertFalse(self.scanner.update_from_chart("fake", "HIT", "1h", [(spec, [])], last_open))
+        self.assertEqual(len(events), 1)
+        # Nový přepočet scanneru překryv smaže
+        await self.scanner.scan(job)
+        self.assertIn("HIT", [row["symbol"] for row in self.scanner.table(0)["rows"]])
 
 
 class NotifyExternalTest(unittest.IsolatedAsyncioTestCase):

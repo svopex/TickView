@@ -529,7 +529,8 @@ def _finite(*values: float) -> bool:
     return all(isinstance(value, (int, float)) and math.isfinite(value) for value in values)
 
 
-def compute_indicators(indicators: list[dict], candles: list[Candle], ctx: Optional[Context] = None) -> dict:
+def compute_indicators(indicators: list[dict], candles: list[Candle], ctx: Optional[Context] = None,
+                       signals: Optional[dict] = None) -> dict:
     """Spočítá aktivní instance indikátorů; vrací payload pro JS graf.
 
     overlays = čáry přes hlavní graf, panes = samostatné panely s úrovněmi
@@ -545,6 +546,8 @@ def compute_indicators(indicators: list[dict], candles: list[Candle], ctx: Optio
         indicators: instance [{"id", "kind", "params", "visible"?, "color"?}].
         candles: svíčky vzestupně podle času.
         ctx: informace o instrumentu (None = prázdný kontext).
+        signals: slovník, do kterého se doplní signály spočítaných instancí
+            {id instance: [Signal]} (graf je předává scanneru); None = nesbírat.
     """
     overlays: list[dict] = []
     panes: list[dict] = []
@@ -576,6 +579,8 @@ def compute_indicators(indicators: list[dict], candles: list[Candle], ctx: Optio
             logger.exception("Výpočet indikátoru %s selhal", spec["kind"])
             group["title"] = tr("{title} (chyba výpočtu)").format(title=title)
             continue
+        if signals is not None:
+            signals[spec["id"]] = list(result.signals)
         # Vzhled každého výstupu: výchozí podle deklarace + změny ze záložky Style
         payloads = [
             _series_payload(line, resolve_plot(line, color, style["plots"].get(line.name)), color, df["time"],
