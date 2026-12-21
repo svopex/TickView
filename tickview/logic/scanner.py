@@ -224,7 +224,8 @@ def overview_payload(job: dict, results: Optional[dict], progress: Optional[tupl
     Parametry:
         job: úloha scanneru (make_job).
         results: poslední výsledek úlohy {"rows", "scanned_at"} (None = ještě nepočítáno).
-        progress: průběh běžícího přepočtu (hotové symboly, všechny) do poznámky „počítám…“.
+        progress: průběh běžícího přepočtu (hotové symboly, všechny) do poznámky „počítám…“,
+            u hotového výsledku do zápatí (řádky zatím ukazují poslední výsledek).
         next_scan_at: termín dalšího přepočtu (ms UTC) pro odpočet pod tabulkou; None = bez odpočtu
             (výsledek ještě není).
     """
@@ -233,8 +234,10 @@ def overview_payload(job: dict, results: Optional[dict], progress: Optional[tupl
         return None
     note = ""
     rows: list[dict] = []
+    progress_text = tr("počítám… {done}/{total}").format(done=progress[0], total=progress[1]) if progress else None
+    footer_progress = None
     if not results or not results["scanned_at"]:
-        note = tr("počítám… {done}/{total}").format(done=progress[0], total=progress[1]) if progress else tr("počítám…")
+        note = progress_text or tr("počítám…")
     else:
         rows = [
             {"symbol": row_label(row, config["strip_prefix"]),
@@ -254,6 +257,7 @@ def overview_payload(job: dict, results: Optional[dict], progress: Optional[tupl
             rows.append({"symbol": tr("{symbols} bez dat").format(symbols=symbols), "text": tr("chyba"), "kind": "error"})
         if not rows:
             note = tr("žádný signál")
+        footer_progress = progress_text
     return {
         "title": f"{tr(job['title'])} ({config['timeframe']})",
         "header": tr("Signál (svíčka)"),
@@ -263,6 +267,7 @@ def overview_payload(job: dict, results: Optional[dict], progress: Optional[tupl
         "size": config["size"],
         # Odpočet do dalšího přepočtu (prohlížeč ho dopočítává po sekundách)
         "next_scan_at": next_scan_at,
+        "progress": footer_progress,
     }
 
 

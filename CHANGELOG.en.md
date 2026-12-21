@@ -2,6 +2,11 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.14.0
+
+- The scanner table shows progress on later recalculations too (“calculating… 12/37”) and clicking
+  the countdown starts a recalculation right away.
+
 ## 0.13.0
 
 - The scanner table in the chart shows a countdown to the next recalculation below its rows; the recalculation

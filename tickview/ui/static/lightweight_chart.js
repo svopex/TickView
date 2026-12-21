@@ -3475,18 +3475,37 @@ window.TickViewChart = (function () {
       tr.appendChild(el('td', 'overview-status overview-' + row.kind, row.text));
       table.appendChild(tr);
     }
-    // Zápatí s odpočtem do dalšího přepočtu; termín v čase prohlížeče
-    // (server posílá zbývající ms, ne absolutní čas)
-    if (data.next_scan_in != null) {
-      const tr = el('tr');
-      const cell = el('td', 'overview-countdown');
-      cell.colSpan = 2;
-      tr.appendChild(cell);
-      table.appendChild(tr);
+    // Zápatí: průběh běžícího přepočtu, jinak odpočet do dalšího přepočtu
+    // (termín v čase prohlížeče – server posílá zbývající ms, ne absolutní čas)
+    if (data.progress) {
+      overviewFooter(table, data.progress);
+    } else if (data.next_scan_in != null) {
+      const cell = overviewFooter(table, '');
+      // Klik na odpočet spustí přepočet hned (zbytek tabulky myš propouští do grafu);
+      // do výsledku zápatí ukazuje „počítám…“ jako po uplynutí termínu
+      cell.classList.add('overview-rescan');
+      cell.title = tvTr('Přepočítat teď');
+      for (const type of ['pointerdown', 'mousedown']) cell.addEventListener(type, (e) => e.stopPropagation());
+      cell.addEventListener('click', (e) => {
+        e.stopPropagation();
+        s.overviewCountdown.deadline = 0;
+        updateOverviewCountdown(s);
+        s.finishedQueue.push({ type: 'scanner_rescan' });
+      });
       s.overviewCountdown = { cell: cell, deadline: Date.now() + data.next_scan_in };
       updateOverviewCountdown(s);
     }
     box.appendChild(table);
+  }
+
+  // Přidá do tabulky scanneru řádek zápatí přes oba sloupce s textem; vrací jeho buňku
+  function overviewFooter(table, text) {
+    const row = el('tr');
+    const cell = el('td', 'overview-countdown', text);
+    cell.colSpan = 2;
+    row.appendChild(cell);
+    table.appendChild(row);
+    return cell;
   }
 
   // Obnoví text odpočtu tabulky scanneru („další přepočet za 0:42“);

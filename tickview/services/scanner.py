@@ -52,7 +52,7 @@ CHECK_INTERVAL_S = 15.0
 FRESH_RESULTS_S = 20.0
 # Kolik symbolů se stahuje a počítá souběžně
 SCAN_CONCURRENCY = 4
-# Nejkratší rozestup událostí o průběhu prvního přepočtu (s)
+# Nejkratší rozestup událostí o průběhu přepočtu (s)
 PROGRESS_EVENT_S = 1.0
 
 
@@ -62,13 +62,14 @@ class _JobState:
 
     Atributy:
         results: poslední výsledek {"rows", "scanned_at"} (None = ještě nepočítáno).
-        progress: průběh běžícího přepočtu (hotové symboly, všechny) pro poznámku v tabulce.
+        progress: průběh běžícího přepočtu (hotové symboly, všechny) pro tabulku.
         window: stav alertu před zavřením svíčky.
         rescanned_close: zavření svíčky, po kterém už proběhl přepočet (při
             zavřeném trhu se nepřepočítává dokola).
         progress_emitted: monotonic čas poslední události o průběhu.
         chart_rows: řádky přepočtené v grafech se symbolem úlohy (klíč řádku ->
             řádek); jen pro tabulku, alert počítá z results; přepočet je smaže.
+        rescan_requested: uživatel chce přepočet hned (klik na odpočet v tabulce).
     """
 
     results: Optional[dict] = None
@@ -77,6 +78,7 @@ class _JobState:
     rescanned_close: Optional[int] = None
     progress_emitted: float = 0.0
     chart_rows: dict[str, dict] = field(default_factory=dict)
+    rescan_requested: bool = False
 
 
 class ScannerService(Listeners):
@@ -135,7 +137,7 @@ class ScannerService(Listeners):
 
     def table(self, pane_index: int) -> Optional[dict]:
         """Data tabulky scanneru pro graf rozložení (pořadí v rozložení); None = bez tabulky."""
-        key = self._tables[pane_index] if pane_index < len(self._tables) else None
+        key = self._table_key(pane_index)
         if key is None:
             return None
         state = self._states[key]
@@ -145,12 +147,34 @@ class ScannerService(Listeners):
             results = {**results, "rows": overlay_rows(results["rows"], state.chart_rows)}
         return overview_payload(self.jobs[key], results, state.progress, self._next_scan_at(state))
 
+    def _table_key(self, pane_index: int) -> Optional[str]:
+        """Klíč úlohy tabulky grafu rozložení (pořadí v rozložení); None = graf bez tabulky."""
+        return self._tables[pane_index] if pane_index < len(self._tables) else None
+
     @staticmethod
     def _next_scan_at(state: _JobState) -> Optional[int]:
-        """Termín dalšího přepočtu úlohy (ms UTC) pro odpočet v tabulce; None = ještě nepočítáno."""
+        """Termín dalšího přepočtu úlohy (ms UTC) pro smyčku i odpočet v tabulce;
+        None = ještě nepočítáno, 0 = přepočet hned na žádost uživatele."""
         if not state.results:
             return None
+        if state.rescan_requested:
+            return 0
         return state.results["scanned_at"] + int(SCAN_INTERVAL_S * 1000)
+
+    def rescan_table(self, pane_index: int) -> None:
+        """Přepočet úlohy tabulky grafu hned (klik na odpočet v tabulce), bez čekání na termín.
+
+        Graf bez tabulky a právě běžící přepočet úlohy žádost ignorují.
+
+        Parametry:
+            pane_index: pořadí grafu v rozložení.
+        """
+        key = self._table_key(pane_index)
+        state = self._states.get(key) if key else None
+        if state is None or state.progress is not None:
+            return
+        state.rescan_requested = True
+        self._wake.set()
 
     def update_from_chart(self, source: str, symbol: str, timeframe: str, instances: list[tuple[dict, list]],
                           last_open_ms: int) -> bool:
@@ -214,8 +238,11 @@ class ScannerService(Listeners):
                 if key not in self.jobs:
                     continue
                 try:
-                    due_ms = self._next_scan_at(self._states[key])
+                    # Přepočet v termínu (žádost uživatele má termín hned)
+                    state = self._states[key]
+                    due_ms = self._next_scan_at(state)
                     if due_ms is None or utc_now_ms() >= due_ms:
+                        state.rescan_requested = False
                         await self.scan(job)
                     await self._check_alert(job)
                 except asyncio.CancelledError:
@@ -250,7 +277,10 @@ class ScannerService(Listeners):
         symbols = job["config"]["symbols"]
         state = self._states.get(job["key"])
         if state:
+            # Průběh se hlásí až po PROGRESS_EVENT_S – krátký přepočet pošle jen výsledek
+            # (prohlížeč po termínu odpočtu ukazuje „počítám…“ sám)
             state.progress = (0, len(symbols))
+            state.progress_emitted = time.monotonic()
 
         async def scan_one(source: str, symbol: str) -> dict:
             if indicator is None:
@@ -268,12 +298,12 @@ class ScannerService(Listeners):
                 state.progress = None
 
     def _report_progress(self, state: _JobState) -> None:
-        """Započte hotový symbol; tabulka ukazuje průběh jen do prvního výsledku
-        (první stažení historie může trvat minuty), události nejvýš jednou za PROGRESS_EVENT_S."""
+        """Započte hotový symbol; tabulka ukazuje průběh (první stažení historie může
+        trvat minuty), události nejvýš jednou za PROGRESS_EVENT_S."""
         done, total = state.progress or (0, 0)
         state.progress = (done + 1, total)
         now = time.monotonic()
-        if state.results is None and now - state.progress_emitted >= PROGRESS_EVENT_S:
+        if now - state.progress_emitted >= PROGRESS_EVENT_S:
             state.progress_emitted = now
             self._emit({"type": "scanner_updated"})
 

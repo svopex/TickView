@@ -27,6 +27,7 @@ EN = {
     # Odpočet pod tabulkou scanneru
     "další přepočet za {time}": "next recalculation in {time}",
     "počítám…": "calculating…",
+    "Přepočítat teď": "Recalculate now",
     # Snímek grafu (static/chart_snapshot.js)
     "Snímek grafu se nepodařilo vytvořit: {error}": "Could not create the chart snapshot: {error}",
     "Schránka pro obrázky není dostupná (vyžaduje https nebo localhost)": (

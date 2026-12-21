@@ -2045,6 +2045,9 @@ async def _build_index(
         elif event_type == "symbol_search":
             # Psaní nad grafem otevře hledání symbolu s napsanými znaky
             await open_symbol_search(str(payload.get("text") or ""))
+        elif event_type == "scanner_rescan":
+            # Klik na odpočet pod tabulkou scanneru: přepočet hned
+            scanner.rescan_table(panes.index(pane))
         elif event_type == "alert_request":
             # Pravý klik: alert na ceně pod kurzorem, nebo na čáře kresby
             drawing_id = payload.get("drawingId")

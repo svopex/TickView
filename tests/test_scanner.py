@@ -376,6 +376,23 @@ class ScannerServiceTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.scanner._wake_timeout_s(), 15.0)
         with patch("tickview.services.scanner.utc_now_ms", return_value=scanned_at + 70_000):
             self.assertEqual(self.scanner._wake_timeout_s(), 15.0)
+        # Další přepočet hlásí průběh do zápatí tabulky, řádky zůstávají z posledního výsledku
+        tables: list[dict] = []
+        self.scanner.add_listener(lambda _event: tables.append(self.scanner.table(0)))
+        with patch("tickview.services.scanner.PROGRESS_EVENT_S", 0.0):
+            await self.scanner.scan(job)
+        self.assertEqual(tables[0]["progress"], f"počítám… 1/{len(job['config']['symbols'])}")
+        self.assertEqual(tables[0]["rows"][0]["symbol"], "HIT")
+        self.assertIsNone(tables[-1]["progress"])
+        # Přepočet na žádost má termín hned; ne u právě běžícího přepočtu
+        state = self.scanner._states[job["key"]]
+        state.progress = (1, 3)
+        self.scanner.rescan_table(0)
+        self.assertFalse(state.rescan_requested)
+        state.progress = None
+        self.scanner.rescan_table(0)
+        self.assertEqual(self.scanner.table(0)["next_scan_at"], 0)
+        state.rescan_requested = False
         # Bez alertu scanneru na indikátor se nic neposílá
         await self.scanner._check_alert(job)
         self.assertEqual(self.engine.sent, [])
@@ -578,8 +595,11 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(overview_payload(full, {"rows": rows, "scanned_at": 1})["rows"][0]["symbol"], "y:EURUSD")
         self.assertEqual(overview_payload(job, None)["note"], "počítám…")
         self.assertEqual(overview_payload(job, None, (12, 37))["note"], "počítám… 12/37")
-        # Termín dalšího přepočtu pro odpočet v tabulce
+        # Termín dalšího přepočtu pro odpočet v tabulce; průběh dalšího přepočtu jde do zápatí
         self.assertEqual(overview_payload(job, {"rows": rows, "scanned_at": 1}, None, 60_001)["next_scan_at"], 60_001)
+        self.assertIsNone(overview_payload(job, {"rows": rows, "scanned_at": 1})["progress"])
+        self.assertEqual(overview_payload(job, {"rows": rows, "scanned_at": 1}, (3, 7))["progress"], "počítám… 3/7")
+        self.assertIsNone(overview_payload(job, None, (3, 7))["progress"])
         # Chybné symboly se při „jen se signálem“ sloučí do jednoho řádku
         broken = [error_row("ibkr", "EUR.USD", "TWS neběží"), error_row("ibkr", "GBP.USD", "TWS neběží")]
         summary = overview_payload(job, {"rows": rows + broken, "scanned_at": 1})["rows"]

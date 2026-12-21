@@ -2,6 +2,11 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.14.0
+
+- Tabulka scanneru ukazuje průběh i u dalších přepočtů („počítám… 12/37“) a klik na odpočet
+  spustí přepočet hned.
+
 ## 0.13.0
 
 - Tabulka scanneru v grafu ukazuje pod řádky odpočet do dalšího přepočtu; přepočet proběhne
