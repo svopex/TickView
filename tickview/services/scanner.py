@@ -2,7 +2,8 @@
 
 Úlohy scanneru jsou instance indikátorů se vstupy scanneru (scanner_params)
 v rozložení grafů (viz logic.scanner.make_job). ScannerService každou úlohu
-přepočítá jednou za SCAN_INTERVAL_S (novou úlohu hned): pro každý symbol ze
+přepočítá jednou za SCAN_INTERVAL_S (novou úlohu hned, tabulka ukazuje
+odpočet do dalšího přepočtu): pro každý symbol ze
 vstupů stáhne historii timeframu scanu (přes cache, ze sítě jen chybějící
 úsek a rozpracovanou svíčku), spočítá indikátor a výsledek ohlásí otevřeným
 stránkám (tabulka v grafu); řádek symbolu zobrazeného v grafu průběžně
@@ -142,7 +143,14 @@ class ScannerService(Listeners):
         if results and state.chart_rows:
             # Řádky symbolů zobrazených v grafech podle jejich průběžného přepočtu
             results = {**results, "rows": overlay_rows(results["rows"], state.chart_rows)}
-        return overview_payload(self.jobs[key], results, state.progress)
+        return overview_payload(self.jobs[key], results, state.progress, self._next_scan_at(state))
+
+    @staticmethod
+    def _next_scan_at(state: _JobState) -> Optional[int]:
+        """Termín dalšího přepočtu úlohy (ms UTC) pro odpočet v tabulce; None = ještě nepočítáno."""
+        if not state.results:
+            return None
+        return state.results["scanned_at"] + int(SCAN_INTERVAL_S * 1000)
 
     def update_from_chart(self, source: str, symbol: str, timeframe: str, instances: list[tuple[dict, list]],
                           last_open_ms: int) -> bool:
@@ -178,11 +186,27 @@ class ScannerService(Listeners):
 
     # ---------- smyčka ----------
 
+    def _wake_timeout_s(self) -> float:
+        """Jak dlouho (s) smyčka čeká: do nejbližšího termínu přepočtu, nejdéle CHECK_INTERVAL_S.
+
+        Přepočet tak proběhne přesně v termínu, který ukazuje odpočet v tabulce
+        (smyčka i tabulka čtou termín z _next_scan_at). Termín už uplynulý
+        (přepočet selhal) se nezapočítá – zkusí se znovu při další kontrole,
+        smyčka se tak nezacyklí.
+        """
+        now_ms = utc_now_ms()
+        timeout = CHECK_INTERVAL_S
+        for state in self._states.values():
+            due_ms = self._next_scan_at(state)
+            if due_ms is not None and due_ms > now_ms:
+                timeout = min(timeout, (due_ms - now_ms) / 1000)
+        return timeout
+
     async def _loop(self) -> None:
         while True:
-            # Čeká na nové úlohy, nejdéle do další kontroly alertu
+            # Čeká na nové úlohy, nejdéle do nejbližšího přepočtu nebo kontroly alertu
             try:
-                await asyncio.wait_for(self._wake.wait(), timeout=CHECK_INTERVAL_S)
+                await asyncio.wait_for(self._wake.wait(), timeout=self._wake_timeout_s())
             except asyncio.TimeoutError:
                 pass
             self._wake.clear()
@@ -190,8 +214,8 @@ class ScannerService(Listeners):
                 if key not in self.jobs:
                     continue
                 try:
-                    results = self.result(key)
-                    if not results or utc_now_ms() - results["scanned_at"] >= SCAN_INTERVAL_S * 1000:
+                    due_ms = self._next_scan_at(self._states[key])
+                    if due_ms is None or utc_now_ms() >= due_ms:
                         await self.scan(job)
                     await self._check_alert(job)
                 except asyncio.CancelledError:

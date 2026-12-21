@@ -213,7 +213,8 @@ def row_label(row: dict, strip_prefix: bool) -> str:
     return row["symbol"] if strip_prefix else row["key"]
 
 
-def overview_payload(job: dict, results: Optional[dict], progress: Optional[tuple[int, int]] = None) -> Optional[dict]:
+def overview_payload(job: dict, results: Optional[dict], progress: Optional[tuple[int, int]] = None,
+                     next_scan_at: Optional[int] = None) -> Optional[dict]:
     """Data tabulky scanneru pro graf; None = tabulka se nezobrazuje.
 
     Tabulka jako table v Pine: hlavička „<název indikátoru> (1h) | Signál (svíčka)“,
@@ -224,6 +225,8 @@ def overview_payload(job: dict, results: Optional[dict], progress: Optional[tupl
         job: úloha scanneru (make_job).
         results: poslední výsledek úlohy {"rows", "scanned_at"} (None = ještě nepočítáno).
         progress: průběh běžícího přepočtu (hotové symboly, všechny) do poznámky „počítám…“.
+        next_scan_at: termín dalšího přepočtu (ms UTC) pro odpočet pod tabulkou; None = bez odpočtu
+            (výsledek ještě není).
     """
     config = job["config"]
     if config["position"] == "off":
@@ -258,6 +261,8 @@ def overview_payload(job: dict, results: Optional[dict], progress: Optional[tupl
         "note": note,
         "position": config["position"],
         "size": config["size"],
+        # Odpočet do dalšího přepočtu (prohlížeč ho dopočítává po sekundách)
+        "next_scan_at": next_scan_at,
     }
 
 

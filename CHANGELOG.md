@@ -2,6 +2,11 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.13.0
+
+- Tabulka scanneru v grafu ukazuje pod řádky odpočet do dalšího přepočtu; přepočet proběhne
+  přesně v ukázaném čase (dřív až o 15 s později).
+
 ## 0.12.2
 
 - Řádek tabulky scanneru pro symbol zobrazený v grafu se přepočítává spolu s grafem, takže signál

@@ -2,6 +2,11 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.13.0
+
+- The scanner table in the chart shows a countdown to the next recalculation below its rows; the recalculation
+  runs exactly at the time shown (previously up to 15 s later).
+
 ## 0.12.2
 
 - The scanner table row for the symbol shown in the chart is recalculated together with the chart, so a signal

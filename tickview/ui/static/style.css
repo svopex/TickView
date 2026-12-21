@@ -2959,6 +2959,14 @@
 .overview-status.overview-none,
 .overview-status.overview-error { background: rgba(120, 123, 134, 0.5); }
 
+/* Zápatí s odpočtem do dalšího přepočtu scanneru */
+.lwchart-overview td.overview-countdown {
+  padding: 1px 10px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #b2b5be;
+  font-size: 0.85em;
+}
+
 .overview-tiny { font-size: 10px; }
 .overview-small { font-size: 11px; }
 .overview-normal { font-size: 13px; }

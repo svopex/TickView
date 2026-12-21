@@ -363,9 +363,19 @@ class ScannerServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((rows["HIT"]["long"], rows["HIT"]["short"]), (0, 1))
         self.assertEqual((rows["MISS"]["long"], rows["MISS"]["short"]), (None, None))
         self.assertIn("Neznámý zdroj", rows["X"]["error"])
-        # Tabulka pro graf s indikátorem
+        # Tabulka pro graf s indikátorem, s termínem dalšího přepočtu
         overview = self.scanner.table(0)
         self.assertEqual(overview["rows"][0]["symbol"], "HIT")
+        scanned_at = self.scanner.result(job["key"])["scanned_at"]
+        self.assertEqual(overview["next_scan_at"], scanned_at + 60_000)
+        # Smyčka čeká přesně do termínu přepočtu (jinak nejdéle do kontroly alertu);
+        # uplynulý termín (přepočet selhal) čekání nezkracuje
+        with patch("tickview.services.scanner.utc_now_ms", return_value=scanned_at + 55_000):
+            self.assertAlmostEqual(self.scanner._wake_timeout_s(), 5.0)
+        with patch("tickview.services.scanner.utc_now_ms", return_value=scanned_at):
+            self.assertEqual(self.scanner._wake_timeout_s(), 15.0)
+        with patch("tickview.services.scanner.utc_now_ms", return_value=scanned_at + 70_000):
+            self.assertEqual(self.scanner._wake_timeout_s(), 15.0)
         # Bez alertu scanneru na indikátor se nic neposílá
         await self.scanner._check_alert(job)
         self.assertEqual(self.engine.sent, [])
@@ -568,6 +578,8 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(overview_payload(full, {"rows": rows, "scanned_at": 1})["rows"][0]["symbol"], "y:EURUSD")
         self.assertEqual(overview_payload(job, None)["note"], "počítám…")
         self.assertEqual(overview_payload(job, None, (12, 37))["note"], "počítám… 12/37")
+        # Termín dalšího přepočtu pro odpočet v tabulce
+        self.assertEqual(overview_payload(job, {"rows": rows, "scanned_at": 1}, None, 60_001)["next_scan_at"], 60_001)
         # Chybné symboly se při „jen se signálem“ sloučí do jednoho řádku
         broken = [error_row("ibkr", "EUR.USD", "TWS neběží"), error_row("ibkr", "GBP.USD", "TWS neběží")]
         summary = overview_payload(job, {"rows": rows + broken, "scanned_at": 1})["rows"]

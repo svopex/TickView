@@ -1387,8 +1387,11 @@ window.TickViewChart = (function () {
     window.addEventListener('resize', () => positionFavorites());
     const grid = document.querySelector('.chart-grid');
     if (grid) new ResizeObserver(() => positionFavorites()).observe(grid);
-    // Tikající hodiny ve stavové liště v pásmu aktivního grafu
-    setInterval(() => updateClock(activeState()), 1000);
+    // Tikající hodiny ve stavové liště v pásmu aktivního grafu a odpočty tabulek scanneru
+    setInterval(() => {
+      updateClock(activeState());
+      for (const s of state.values()) updateOverviewCountdown(s);
+    }, 1000);
   }
 
   // Konec tažení kresby: změnu bodů pošle k uložení (jen když se reálně posunula)
@@ -3446,6 +3449,7 @@ window.TickViewChart = (function () {
   function setOverview(id, data) {
     const s = state.get(id);
     if (!s) return;
+    s.overviewCountdown = null;
     if (!data) {
       if (s.overviewEl) s.overviewEl.remove();
       s.overviewEl = null;
@@ -3471,7 +3475,31 @@ window.TickViewChart = (function () {
       tr.appendChild(el('td', 'overview-status overview-' + row.kind, row.text));
       table.appendChild(tr);
     }
+    // Zápatí s odpočtem do dalšího přepočtu; termín v čase prohlížeče
+    // (server posílá zbývající ms, ne absolutní čas)
+    if (data.next_scan_in != null) {
+      const tr = el('tr');
+      const cell = el('td', 'overview-countdown');
+      cell.colSpan = 2;
+      tr.appendChild(cell);
+      table.appendChild(tr);
+      s.overviewCountdown = { cell: cell, deadline: Date.now() + data.next_scan_in };
+      updateOverviewCountdown(s);
+    }
     box.appendChild(table);
+  }
+
+  // Obnoví text odpočtu tabulky scanneru („další přepočet za 0:42“);
+  // po uplynutí termínu „počítám…“ až do příchodu nového výsledku
+  function updateOverviewCountdown(s) {
+    const countdown = s.overviewCountdown;
+    if (!countdown) return;
+    const left = Math.ceil((countdown.deadline - Date.now()) / 1000);
+    const text = left > 0
+      ? tvTr('další přepočet za {time}').replace('{time}', Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'))
+      : tvTr('počítám…');
+    // Beze změny textu DOM nepřepisujeme (po termínu stojí „počítám…“)
+    if (countdown.cell.textContent !== text) countdown.cell.textContent = text;
   }
 
   // Tabulka indikátoru (jako table v Pine): nadpis, řádky popisek – hodnota
