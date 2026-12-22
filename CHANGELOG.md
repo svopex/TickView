@@ -2,6 +2,11 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.14.1
+
+- `run.sh` vytvoří virtuální prostředí znovu, když ze systému zmizel Python, nad kterým vzniklo
+  (např. po upgradu přes Homebrew); dřív spuštění skončilo chybou.
+
 ## 0.14.0
 
 - Tabulka scanneru ukazuje průběh i u dalších přepočtů („počítám… 12/37“) a klik na odpočet

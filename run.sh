@@ -99,16 +99,10 @@ install_python() (
     echo "Python $PBS_PYTHON nainstalován do složky .python."
 )
 
-# .venv s nepodporovaným Pythonem (např. 3.14, když je to výchozí python3,
-# nebo po smazání .python) se vytvoří znovu
-if [ -x .venv/bin/python ] && ! supported .venv/bin/python; then
-    echo "Virtuální prostředí .venv má nepodporovanou verzi Pythonu, vytvářím ho znovu…"
-    rm -rf .venv
-fi
-
-# Virtuální prostředí vytvoříme při prvním spuštění; bez vhodného Pythonu ho
-# nejdřív nainstalujeme do .python
-if [ ! -x .venv/bin/python ]; then
+# Virtuální prostředí vytvoříme při prvním spuštění a znovu, když má nepodporovaný
+# Python nebo když jeho Python ze systému zmizel (např. po upgradu přes Homebrew);
+# bez vhodného Pythonu ho nejdřív nainstalujeme do .python
+if ! supported .venv/bin/python; then
     python="$(find_python)"
     if [ -z "$python" ]; then
         echo "Nenašel jsem Python 3.12 nebo 3.13, instaluji Python $PBS_PYTHON jen pro tento projekt…"
@@ -122,7 +116,8 @@ if [ ! -x .venv/bin/python ]; then
         exit 1
     fi
     echo "Vytvářím virtuální prostředí .venv ($("$python" -V))…"
-    "$python" -m venv .venv
+    # --clear smaže staré prostředí i se značkou instalace, závislosti se tak doinstalují
+    "$python" -m venv --clear .venv
 fi
 
 # Závislosti se doinstalují jen při změně requirements.txt (společné s run-windows.bat)

@@ -2,6 +2,11 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.14.1
+
+- `run.sh` recreates the virtual environment when the Python it was built on is gone from the system
+  (e.g. after a Homebrew upgrade); previously the launch ended with an error.
+
 ## 0.14.0
 
 - The scanner table shows progress on later recalculations too (“calculating… 12/37”) and clicking
