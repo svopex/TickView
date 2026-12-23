@@ -24,10 +24,6 @@ EN = {
     "Smazat alert": "Delete alert",
     "Odebrat indikátor": "Remove indicator",
     "Přidat alert na {price}": "Add alert on {price}",
-    # Odpočet pod tabulkou scanneru
-    "další přepočet za {time}": "next recalculation in {time}",
-    "počítám…": "calculating…",
-    "Přepočítat teď": "Recalculate now",
     # Snímek grafu (static/chart_snapshot.js)
     "Snímek grafu se nepodařilo vytvořit: {error}": "Could not create the chart snapshot: {error}",
     "Schránka pro obrázky není dostupná (vyžaduje https nebo localhost)": (
@@ -57,6 +53,8 @@ EN = {
     # Štítky v grafu a výběr barvy
     "Start replaye": "Replay start",
     "Vlastní barva": "Custom color",
+    # Ticker v tabulce scanneru
+    "Zobrazit v grafu": "Show on chart",
     # Menu profilu TPO (pravý klik na profil)
     "Sbalit profil": "Collapse profile",
     "Rozložit profil": "Expand profile",

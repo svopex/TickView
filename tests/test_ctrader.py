@@ -227,6 +227,105 @@ class ClientTest(unittest.TestCase):
         self.assertIn(ctrader.SUBSCRIBE_SPOTS_REQ, types)
         self.assertIn(ctrader.UNSUBSCRIBE_SPOTS_REQ, types)
 
+    def test_failed_subscription_is_retried(self) -> None:
+        # Server přihlášení odmítne: odběratel se odebere a další pokus se na server pošle znovu
+        async def scenario():
+            server = FakeServer()
+            client = _client()
+            reply, rejected = server.reply, []
+
+            def reject_once(payload_type, payload):
+                if payload_type == ctrader.SUBSCRIBE_LIVE_TRENDBAR_REQ and not rejected:
+                    rejected.append(payload)
+                    return ctrader.OA_ERROR_RES, {"errorCode": "REQUEST_FREQUENCY_EXCEEDED"}
+                return reply(payload_type, payload)
+
+            server.reply = reject_once
+            with self._connect(server, client):
+                with self.assertRaises(CTraderError):
+                    await client.subscribe("EURUSD", 9)
+                left = dict(client._subscribers)
+                await client.subscribe("EURUSD", 9)
+                # Další odběratel potvrzeného odběru už na server nic neposílá
+                await client.subscribe("EURUSD", 9)
+            await client.close()
+            return left, sum(m["payloadType"] == ctrader.SUBSCRIBE_LIVE_TRENDBAR_REQ for m in server.sent)
+
+        self.assertEqual(_run(scenario()), ({}, 2))
+
+    def test_many_symbols_at_once(self) -> None:
+        # Start scanneru: odběry všech symbolů naráz vyjdou z jednoho seznamu symbolů
+        # a jednoho dotazu na přesnost cen, nic neodejde před přihlášením účtu
+        names = ["EURUSD", "GBPUSD", "XAUUSD"]
+
+        async def scenario():
+            server = FakeServer()
+            client = _client()
+            reply = server.reply
+
+            def reply_many(payload_type, payload):
+                if payload_type == ctrader.SYMBOLS_LIST_REQ:
+                    return payload_type + 1, {"symbol": [
+                        {"symbolId": index, "symbolName": name} for index, name in enumerate(names, 1)
+                    ]}
+                if payload_type == ctrader.SYMBOL_BY_ID_REQ:
+                    return payload_type + 1, {"symbol": [
+                        {"symbolId": symbol_id, "digits": symbol_id + 1} for symbol_id in payload["symbolId"]
+                    ]}
+                return reply(payload_type, payload)
+
+            server.reply = reply_many
+            with self._connect(server, client):
+                subscriptions = await asyncio.gather(*(client.subscribe(name, 9) for name in names))
+            await client.close()
+            return server.sent, [digits for _key, _queue, digits in subscriptions]
+
+        sent, digits = _run(scenario())
+        self.assertEqual(digits, [2, 3, 4])
+        types = [message["payloadType"] for message in sent]
+        self.assertEqual(types[2], ctrader.ACCOUNT_AUTH_REQ)
+        self.assertEqual((types.count(ctrader.SYMBOLS_LIST_REQ), types.count(ctrader.SYMBOL_BY_ID_REQ)), (1, 1))
+        self.assertEqual(types.count(ctrader.SUBSCRIBE_LIVE_TRENDBAR_REQ), 3)
+
+    def test_later_subscriber_gets_last_bar(self) -> None:
+        # Server posílá bar hned jen po prvním přihlášení – další odběratel dostane zapamatovaný
+        event = {"symbolId": 1, "bid": 100005, "trendbar": [
+            {"utcTimestampInMinutes": 5, "low": 100000, "deltaHigh": 9, "volume": 4},
+        ]}
+
+        async def scenario():
+            server = FakeServer(live_event=event)
+            client = _client()
+            with self._connect(server, client):
+                _key, first, _digits = await client.subscribe("EURUSD", 1)
+                bar = await asyncio.wait_for(first.get(), 1)
+                _key, second, _digits = await client.subscribe("EURUSD", 1)
+                later = await asyncio.wait_for(second.get(), 1)
+            await client.close()
+            return bar, later
+
+        bar, later = _run(scenario())
+        self.assertEqual(bar, later)
+
+    def test_resubscribe_during_unsubscribe(self) -> None:
+        # Rušený odběr a nový odběr téhož symbolu: na serveru musí zůstat přihlášený
+        async def scenario():
+            server = FakeServer()
+            client = _client()
+            with self._connect(server, client):
+                key, queue, _digits = await client.subscribe("EURUSD", 9)
+                await asyncio.gather(client.unsubscribe(key, queue), client.subscribe("EURUSD", 9))
+            await client.close()
+            return [message["payloadType"] for message in server.sent]
+
+        types = _run(scenario())
+        for subscribe, unsubscribe in (
+            (ctrader.SUBSCRIBE_SPOTS_REQ, ctrader.UNSUBSCRIBE_SPOTS_REQ),
+            (ctrader.SUBSCRIBE_LIVE_TRENDBAR_REQ, ctrader.UNSUBSCRIBE_LIVE_TRENDBAR_REQ),
+        ):
+            changes = [payload_type for payload_type in types if payload_type in (subscribe, unsubscribe)]
+            self.assertEqual(changes[-1], subscribe)
+
     def test_live_bar_held(self) -> None:
         # Rozpracovaný bar: první dotaz přihlásí odběr, další ho použije; po vypršení se odhlásí
         event = {"symbolId": 1, "bid": 100005, "trendbar": [
@@ -251,6 +350,51 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(subscribes, 1)
         self.assertIn(ctrader.UNSUBSCRIBE_LIVE_TRENDBAR_REQ, [m["payloadType"] for m in server.sent])
         self.assertEqual(client._subscribers, {})
+
+    def test_cancelled_live_bar_is_not_held(self) -> None:
+        # Zrušený dotaz (konec odběru, timeout objemu) nesmí nechat držený bar bez odběru –
+        # další dotazy by dostávaly jen None
+        event = {"symbolId": 1, "bid": 100005, "trendbar": [
+            {"utcTimestampInMinutes": 5, "low": 100000, "deltaHigh": 9, "volume": 4},
+        ]}
+
+        async def scenario():
+            server = FakeServer(live_event=event)
+            client = _client()
+            with self._connect(server, client):
+                await client.digits(await client.symbol_id("EURUSD"))
+                task = asyncio.create_task(client.live_bar("EURUSD", 1))
+                while not client._held:
+                    await asyncio.sleep(0)
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                held = dict(client._held)
+                bar = await client.live_bar("EURUSD", 1)
+            await client.close()
+            return held, bar
+
+        held, bar = _run(scenario())
+        self.assertEqual(held, {})
+        self.assertIsNotNone(bar)
+
+    def test_reconnect_restores_all_subscriptions(self) -> None:
+        async def scenario():
+            server = FakeServer()
+            client = _client()
+            with self._connect(server, client):
+                for period in (1, 9):
+                    await client.subscribe("EURUSD", period)
+                await client._drop_connection()
+                server.sent.clear()
+                await client.ensure_connected()
+            await client.close()
+            return [(m["payloadType"], m["payload"].get("period")) for m in server.sent]
+
+        sent = _run(scenario())
+        # Spoty symbolu jednou, živý bar pro každou periodu
+        for change in ((ctrader.SUBSCRIBE_SPOTS_REQ, None), (ctrader.SUBSCRIBE_LIVE_TRENDBAR_REQ, 1),
+                       (ctrader.SUBSCRIBE_LIVE_TRENDBAR_REQ, 9)):
+            self.assertEqual(sent.count(change), 1)
 
     def test_error_response(self) -> None:
         # Chybová odpověď serveru = CTraderError s kódem

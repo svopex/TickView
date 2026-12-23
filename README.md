@@ -35,8 +35,8 @@ grafy vykresluje open-source knihovna Lightweight Charts™ od TradingView
   toast a zvuk (poslední Webhook URL se předvyplní u dalšího alertu); vyhodnocuje
   je server i bez otevřené stránky.
 - **Scanner** – indikátor se signály projde až 40 symbolů a výsledek ukáže
-  tabulkou v grafu s odpočtem do dalšího přepočtu (klik přepočítá hned, řádek
-  symbolu z grafu se přepočítává spolu s grafem)
+  tabulkou v grafu každých 5 s (cTrader a Binance živě, ostatní zdroje se stahují
+  jednou za minutu; klik na ticker přepne graf na symbol a timeframe scanneru)
   nebo alertem jen v nastavený čas před zavřením svíčky.
 - **Replay** – backtest ručních obchodů v historii: příkazy s SL / TP, spread,
   skluz, komise, statistiky a export do CSV.

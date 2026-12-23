@@ -2,6 +2,17 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.15.0
+
+- Přepočet scanneru trvá milisekundy místo desítek sekund a tabulka se obnovuje každých 5 s
+  (dřív jednou za minutu): svíčky drží v paměti a z cTrader a Binance je aktualizuje živě.
+  Yahoo, Alpaca a IBKR se dál dotazují jednou za minutu.
+- První výpočet scanneru po startu nebo přidání indikátoru vychází ze svíček v databázi, tabulka
+  je proto hned; symboly, kterým v ní něco chybí, se doplňují průběžně.
+- Klik na ticker v tabulce scanneru přepne graf na symbol i na timeframe scanneru.
+- Z tabulky scanneru zmizel odpočet do dalšího přepočtu.
+- Prázdné úseky historie cTrader (víkend) se už nestahují znovu při každém načtení.
+
 ## 0.14.1
 
 - `run.sh` vytvoří virtuální prostředí znovu, když ze systému zmizel Python, nad kterým vzniklo

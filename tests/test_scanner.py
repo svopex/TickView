@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from tests.test_logic import FakeProvider
+from tests.test_logic import CacheTestCase, FakeProvider
 from tickview.indicators import registry
 from tickview.indicators.api import SCANNER_SYMBOLS, Context, Indicator, Param, Result, Signal, scanner_params
 from tickview.indicators.compute import compute_indicators, normalize_indicators
@@ -32,6 +32,7 @@ from tickview.logic.scanner import (
     status_text,
     symbol_row,
     visible_rows,
+    waiting_row,
 )
 from tickview.providers.base import TIMEFRAME_MS, Candle, utc_now_ms
 from tickview.services.alerts import AlertEngine
@@ -321,33 +322,20 @@ class FakeAlertEngine:
         self.sent.append({"alert_id": alert["id"], "message": message, **event})
 
 
-class ScannerServiceTest(unittest.IsolatedAsyncioTestCase):
+def fake_lookup(provider: FakeProvider):
+    """Vyhledání zdroje pro ScannerService, které zná jen testovací zdroj provider."""
+    return {provider.id: provider}.__getitem__
+
+
+class ScannerServiceTest(CacheTestCase):
     """Scanner nad testovacím zdrojem a indikátorem se signály."""
 
     async def asyncSetUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.cache = KlineCache(Path(self.tmp.name) / "test.db")
-        await self.cache.init()
+        await super().asyncSetUp()
         register_fake_signals(self)
-        provider = FakeProvider()
-        provider.name = "Fake"
-        provider.timeframes = {"1h": "1h"}
-        provider.symbol_kind = lambda symbol: "forex"
-        provider.exchange_timezone = lambda symbol: "UTC"
-        provider.price_tick = lambda symbol, price: None
-        self.provider = provider
-
-        def lookup(source: str):
-            if source != "fake":
-                raise KeyError(source)
-            return provider
-
+        self.provider = FakeProvider()
         self.engine = FakeAlertEngine()
-        self.scanner = ScannerService(self.cache, self.engine, provider_lookup=lookup)
-
-    async def asyncTearDown(self) -> None:
-        await self.cache.close()
-        self.tmp.cleanup()
+        self.scanner = ScannerService(self.cache, self.engine, provider_lookup=fake_lookup(self.provider))
 
     async def test_scan_and_alert(self) -> None:
         # Úloha z uloženého rozložení: instance indikátoru se vstupy scanneru (MISS bez prefixu = zdroj grafu)
@@ -358,41 +346,30 @@ class ScannerServiceTest(unittest.IsolatedAsyncioTestCase):
         self.scanner.set_layout(layout)
         self.assertEqual(len(self.scanner.jobs), 1)
         job = next(iter(self.scanner.jobs.values()))
+        # Bez svíček v databázi ukáže tabulka hned průběh; symbol neznámého zdroje se nenačítá
         await self.scanner.scan(job)
+        overview = self.scanner.table(0)
+        self.assertEqual((overview["rows"][0]["symbol"], overview["progress"]), ("X bez dat", "počítám… 1/3"))
+        # Dokud se svíčky stahují, přepočítává se častěji
+        scanned_at = self.scanner.result(job["key"])["scanned_at"]
+        with patch("tickview.services.scanner.utc_now_ms", return_value=scanned_at):
+            self.assertAlmostEqual(self.scanner._wake_timeout_s(), 1.0)
+        await self.scanner.scan(job, max_age_s=60)
         rows = {row["symbol"]: row for row in self.scanner.result(job["key"])["rows"]}
         self.assertEqual((rows["HIT"]["long"], rows["HIT"]["short"]), (0, 1))
         self.assertEqual((rows["MISS"]["long"], rows["MISS"]["short"]), (None, None))
         self.assertIn("Neznámý zdroj", rows["X"]["error"])
-        # Tabulka pro graf s indikátorem, s termínem dalšího přepočtu
         overview = self.scanner.table(0)
-        self.assertEqual(overview["rows"][0]["symbol"], "HIT")
+        self.assertEqual((overview["rows"][0]["symbol"], overview["progress"]), ("HIT", None))
         scanned_at = self.scanner.result(job["key"])["scanned_at"]
-        self.assertEqual(overview["next_scan_at"], scanned_at + 60_000)
         # Smyčka čeká přesně do termínu přepočtu (jinak nejdéle do kontroly alertu);
         # uplynulý termín (přepočet selhal) čekání nezkracuje
-        with patch("tickview.services.scanner.utc_now_ms", return_value=scanned_at + 55_000):
-            self.assertAlmostEqual(self.scanner._wake_timeout_s(), 5.0)
-        with patch("tickview.services.scanner.utc_now_ms", return_value=scanned_at):
+        with patch("tickview.services.scanner.utc_now_ms", return_value=scanned_at + 2_000):
+            self.assertAlmostEqual(self.scanner._wake_timeout_s(), 3.0)
+        with patch("tickview.services.scanner.utc_now_ms", return_value=scanned_at - 20_000):
             self.assertEqual(self.scanner._wake_timeout_s(), 15.0)
         with patch("tickview.services.scanner.utc_now_ms", return_value=scanned_at + 70_000):
             self.assertEqual(self.scanner._wake_timeout_s(), 15.0)
-        # Další přepočet hlásí průběh do zápatí tabulky, řádky zůstávají z posledního výsledku
-        tables: list[dict] = []
-        self.scanner.add_listener(lambda _event: tables.append(self.scanner.table(0)))
-        with patch("tickview.services.scanner.PROGRESS_EVENT_S", 0.0):
-            await self.scanner.scan(job)
-        self.assertEqual(tables[0]["progress"], f"počítám… 1/{len(job['config']['symbols'])}")
-        self.assertEqual(tables[0]["rows"][0]["symbol"], "HIT")
-        self.assertIsNone(tables[-1]["progress"])
-        # Přepočet na žádost má termín hned; ne u právě běžícího přepočtu
-        state = self.scanner._states[job["key"]]
-        state.progress = (1, 3)
-        self.scanner.rescan_table(0)
-        self.assertFalse(state.rescan_requested)
-        state.progress = None
-        self.scanner.rescan_table(0)
-        self.assertEqual(self.scanner.table(0)["next_scan_at"], 0)
-        state.rescan_requested = False
         # Bez alertu scanneru na indikátor se nic neposílá
         await self.scanner._check_alert(job)
         self.assertEqual(self.engine.sent, [])
@@ -434,7 +411,7 @@ class ScannerServiceTest(unittest.IsolatedAsyncioTestCase):
         self.scanner.add_listener(events.append)
         # Bez výsledku scanneru se nic nepřekrývá
         self.assertFalse(self.scanner.update_from_chart("fake", "HIT", "1h", [(spec, [])], 10**15))
-        await self.scanner.scan(job)
+        await self.scanner.scan(job, max_age_s=60)
         events.clear()
         last_open = self.scanner.result(job["key"])["rows"][0]["last_open"]
         self.assertTrue(self.scanner.update_from_chart("fake", "HIT", "1h", [(spec, [])], last_open))
@@ -452,8 +429,8 @@ class ScannerServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.scanner.update_from_chart("fake", "HIT", "1h", [(other, short)], last_open))
         self.assertFalse(self.scanner.update_from_chart("fake", "HIT", "1h", [(spec, [])], last_open))
         self.assertEqual(len(events), 1)
-        # Nový přepočet scanneru překryv smaže
-        await self.scanner.scan(job)
+        # Přepočet scanneru nad nově staženými svíčkami překryv smaže
+        await self.scanner.scan(job, max_age_s=0.0)
         self.assertIn("HIT", [row["symbol"] for row in self.scanner.table(0)["rows"]])
 
 
@@ -486,17 +463,8 @@ class YoungProvider(FakeProvider):
         return [c for c in await super().history(symbol, timeframe, start_ms, end_ms) if c.open_time >= first_allowed]
 
 
-class FetchRecentTest(unittest.IsolatedAsyncioTestCase):
+class FetchRecentTest(CacheTestCase):
     """Společná smyčka „aspoň N posledních svíček“ (graf a scanner)."""
-
-    async def asyncSetUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.cache = KlineCache(Path(self.tmp.name) / "test.db")
-        await self.cache.init()
-
-    async def asyncTearDown(self) -> None:
-        await self.cache.close()
-        self.tmp.cleanup()
 
     async def test_window_grows_until_enough(self) -> None:
         provider = FakeProvider()
@@ -584,29 +552,40 @@ class OverviewTest(unittest.TestCase):
         register_fake_signals(self)
 
     def test_payload(self) -> None:
+        def results(rows: list[dict], progress: tuple[int, int] | None = None) -> dict:
+            # Výsledek úlohy, jak ho ukládá ScannerService
+            return {"rows": rows, "scanned_at": 1, "progress": progress}
+
         params = FakeSignals().defaults()
         job = make_job({"kind": FakeSignals.id, "params": params}, "yahoo")[0]
         rows = [symbol_row("y", "EURUSD", [Signal(0, "long", 0)], 2, 0), symbol_row("y", "GBPUSD", [], 2, 0)]
-        data = overview_payload(job, {"rows": rows, "scanned_at": 1})
+        data = overview_payload(job, results(rows))
         self.assertEqual(data["title"], "Signals (1h)")
-        self.assertEqual(data["rows"], [{"symbol": "EURUSD", "text": "LONG(0)", "kind": "long"}])
+        # Klíč symbolu a timeframe scanu pro přepnutí grafu klikem na ticker
+        self.assertEqual(data["rows"], [{"key": "y:EURUSD", "symbol": "EURUSD", "text": "LONG(0)", "kind": "long"}])
+        self.assertEqual(data["timeframe"], "1h")
         # Bez skrytí prefixu se ukáže i zdroj; bez výsledku poznámka
         full = make_job({"kind": FakeSignals.id, "params": {**params, "scan_strip_prefix": False}}, "yahoo")[0]
-        self.assertEqual(overview_payload(full, {"rows": rows, "scanned_at": 1})["rows"][0]["symbol"], "y:EURUSD")
+        self.assertEqual(overview_payload(full, results(rows))["rows"][0]["symbol"], "y:EURUSD")
         self.assertEqual(overview_payload(job, None)["note"], "počítám…")
-        self.assertEqual(overview_payload(job, None, (12, 37))["note"], "počítám… 12/37")
-        # Termín dalšího přepočtu pro odpočet v tabulce; průběh dalšího přepočtu jde do zápatí
-        self.assertEqual(overview_payload(job, {"rows": rows, "scanned_at": 1}, None, 60_001)["next_scan_at"], 60_001)
-        self.assertIsNone(overview_payload(job, {"rows": rows, "scanned_at": 1})["progress"])
-        self.assertEqual(overview_payload(job, {"rows": rows, "scanned_at": 1}, (3, 7))["progress"], "počítám… 3/7")
-        self.assertIsNone(overview_payload(job, None, (3, 7))["progress"])
+        # Dokud se symboly načítají, je průběh v zápatí pod hotovými řádky
+        self.assertIsNone(overview_payload(job, results(rows))["progress"])
+        self.assertEqual(overview_payload(job, results(rows, (3, 7)))["progress"], "počítám… 3/7")
+        # „Žádný signál“ platí až po načtení všech symbolů; v úplném výpisu má čekající symbol „…“
+        waiting = [rows[1], waiting_row("y", "USDJPY")]
+        data = overview_payload(job, results(waiting, (1, 2)))
+        self.assertEqual((data["rows"], data["note"], data["progress"]), ([], "počítám… 1/2", None))
+        self.assertEqual(overview_payload(job, results(rows[1:]))["note"], "žádný signál")
+        everything = make_job({"kind": FakeSignals.id, "params": {**params, "scan_only_hits": False}}, "yahoo")[0]
+        data = overview_payload(everything, results(waiting, (1, 2)))
+        self.assertEqual([row["text"] for row in data["rows"]], ["—", "…"])
         # Chybné symboly se při „jen se signálem“ sloučí do jednoho řádku
         broken = [error_row("ibkr", "EUR.USD", "TWS neběží"), error_row("ibkr", "GBP.USD", "TWS neběží")]
-        summary = overview_payload(job, {"rows": rows + broken, "scanned_at": 1})["rows"]
+        summary = overview_payload(job, results(rows + broken))["rows"]
         self.assertEqual(summary[-1], {"symbol": "EUR.USD, GBP.USD bez dat", "text": "chyba", "kind": "error"})
         # Víc chybných symbolů než ERROR_NAMES_MAX = první jménem, zbytek počtem
         many = broken + [error_row("ibkr", name, "TWS neběží") for name in ("AUD.USD", "NZD.USD", "USD.JPY")]
-        summary = overview_payload(job, {"rows": rows + many, "scanned_at": 1})["rows"]
+        summary = overview_payload(job, results(rows + many))["rows"]
         self.assertEqual(summary[-1], {"symbol": "EUR.USD, GBP.USD, AUD.USD +2 bez dat", "text": "chyba", "kind": "error"})
         off = {**job, "config": {**job["config"], "position": "off"}}
         self.assertIsNone(overview_payload(off, None))
@@ -618,10 +597,6 @@ class IndicatorAlertEngineTest(unittest.IsolatedAsyncioTestCase):
     async def test_fires_with_signal_text(self) -> None:
         register_fake_signals(self)
         provider = FakeProvider()
-        provider.name = "Fake"
-        provider.symbol_kind = lambda symbol: ""
-        provider.exchange_timezone = lambda symbol: "UTC"
-        provider.price_tick = lambda symbol, price: None
         with tempfile.TemporaryDirectory() as tmp:
             cache = KlineCache(Path(tmp) / "test.db")
             await cache.init()

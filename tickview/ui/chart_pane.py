@@ -369,8 +369,8 @@ class ChartPane:
     def _share_signals(self, indicators: list[dict], candles: list[Candle], signals: dict[str, list]) -> None:
         """Předá signály instancí scanneru, aby řádek symbolu grafu v tabulce odpovídal grafu.
 
-        Scanner sám přepočítává jednou za minutu, graf průběžně – signál na
-        běžící svíčce by se jinak v tabulce a grafu rozcházel. Graf v replayi
+        Graf se přepočítává častěji než scanner a u zdroje bez streamu má i
+        novější svíčky – signál na běžící svíčce by se jinak v tabulce a grafu rozcházel. Graf v replayi
         (minulost) a graf jen s hlavní seancí (scanner počítá se všemi
         svíčkami) se nepředávají.
 

@@ -94,7 +94,7 @@ RECONNECT_MAX_BACKOFF_S = 30.0
 MAX_PAGES = 200
 # Rozpracovaný bar pro doplnění historie: nejdelší čekání na první spot událost
 # po přihlášení odběru (zavřený trh ji nemusí poslat) a jak dlouho odběr držet
-# od posledního dotazu (scanner a watchlist se ptají zhruba každou minutu)
+# od posledního dotazu (watchlist se ptá zhruba každou minutu)
 LIVE_BAR_WAIT_S = 2.0
 LIVE_BAR_HOLD_S = 300.0
 # Chybové kódy, po kterých se zkusí obnovit přístupový token
@@ -306,6 +306,8 @@ class CTraderClient:
         self.account_id: Optional[int] = None
         self.broker = ""
         self._ws: Any = None
+        # Spojení je i přihlášené (otevřené samo o sobě dotazy k účtu ještě nepřijme)
+        self._authorized = False
         self._reader: Optional[asyncio.Task] = None
         self._heartbeat: Optional[asyncio.Task] = None
         self._reconnect: Optional[asyncio.Task] = None
@@ -316,12 +318,27 @@ class CTraderClient:
         self._last_error = ""
         # Historické dotazy: server povoluje 5 za sekundu na spojení
         self._history_limiter = RateLimiter(min_interval=0.25)
+        # Ostatní dotazy: server povoluje 50 za sekundu na spojení (scanner přihlašuje
+        # odběry všech symbolů naráz)
+        self._request_limiter = RateLimiter(min_interval=0.025)
         # Symboly účtu: symbol aplikace -> lehký popis ({symbolId, symbolName, description})
         self._symbols: dict[str, dict] = {}
         self._symbols_loaded_at = 0.0
+        self._symbols_lock = asyncio.Lock()
         self._digits: dict[int, int] = {}
+        # Symboly čekající na společný dotaz na přesnost cen a jeho úloha
+        self._digits_wanted: set[int] = set()
+        self._digits_task: Optional[asyncio.Task] = None
         # Živé odběry: (symbolId, perioda) -> fronty odběratelů
         self._subscribers: dict[tuple[int, int], set[asyncio.Queue]] = {}
+        # Odběry potvrzené serverem v současném spojení
+        self._subscribed: set[tuple[int, int]] = set()
+        # Symboly s odběrem spotů (podmínka živých barů) a zámky změn odběrů symbolu na serveru
+        self._spots: set[int] = set()
+        self._symbol_locks: dict[int, asyncio.Lock] = {}
+        # Poslední živý bar odběru – další odběratel ho dostane hned, server ho
+        # posílá jen při prvním přihlášení
+        self._last_bars: dict[tuple[int, int], dict] = {}
         # Poslední bid symbolu (symbolId -> cena v 1/100000)
         self._last_bid: dict[int, int] = {}
         # Odběry držené kvůli rozpracovanému baru historie (symbolId, perioda) -> odběratel
@@ -336,10 +353,10 @@ class CTraderClient:
 
     async def ensure_connected(self) -> None:
         """Otevře a přihlásí spojení, pokud neběží; po nedávném selhání hned vyhodí chybu."""
-        if self._ws is not None:
+        if self._authorized:
             return
         async with self._connect_lock:
-            if self._ws is not None:
+            if self._authorized:
                 return
             if time_module.monotonic() - self._failed_at < CONNECT_COOLDOWN_S:
                 raise RuntimeError(self._last_error or tr("cTrader: připojení nedávno selhalo"))
@@ -368,9 +385,10 @@ class CTraderClient:
             await self._refresh_access_token()
             await self._authorize_account()
         self._failed_at = 0.0
+        self._authorized = True
         # Odběry z doby před výpadkem se přihlásí znovu
-        for symbol_id, period in list(self._subscribers):
-            await self._subscribe_remote(symbol_id, period)
+        # (souběžně – pořadí změn jednoho symbolu a tempo dotazů hlídají zámky a omezovač)
+        await asyncio.gather(*(self._sync_subscription(*key) for key in list(self._subscribers)))
 
     async def _authorize_account(self) -> None:
         """Vybere účet tokenu (z konfigurace, jinak první demo / živý podle serveru) a přihlásí ho."""
@@ -419,6 +437,10 @@ class CTraderClient:
     async def _drop_connection(self) -> None:
         """Zavře spojení a zruší čekající požadavky (výpadek, chyba přihlášení)."""
         ws, self._ws = self._ws, None
+        self._authorized = False
+        self._subscribed.clear()
+        self._spots.clear()
+        self._last_bars.clear()
         for task in (self._heartbeat, self._reader):
             if task is not None and task is not asyncio.current_task():
                 task.cancel()
@@ -499,23 +521,27 @@ class CTraderClient:
         """
         if connect:
             await self.ensure_connected()
+        limiter = self._history_limiter if payload_type == GET_TRENDBARS_REQ else self._request_limiter
+        await limiter.acquire()
         return await self.request(payload_type, {"ctidTraderAccountId": self.account_id, **payload})
 
     # ---------- symboly ----------
 
     async def symbols(self) -> dict[str, dict]:
         """Symboly účtu: symbol aplikace -> {symbolId, symbolName, description}; v paměti na 6 h."""
-        if self._symbols and time_module.monotonic() - self._symbols_loaded_at < SYMBOLS_TTL_S:
-            return self._symbols
-        response = await self._account_request(SYMBOLS_LIST_REQ, {})
-        symbols = {}
-        for item in response.get("symbol") or []:
-            if item.get("enabled", True) is False or not item.get("symbolName"):
-                continue
-            symbols.setdefault(symbol_key(item["symbolName"]), item)
-        self._symbols = symbols
-        self._symbols_loaded_at = time_module.monotonic()
-        return symbols
+        # Zámek: souběžní zájemci (start scanneru) počkají na jedno stažení
+        async with self._symbols_lock:
+            if self._symbols and time_module.monotonic() - self._symbols_loaded_at < SYMBOLS_TTL_S:
+                return self._symbols
+            response = await self._account_request(SYMBOLS_LIST_REQ, {})
+            symbols = {}
+            for item in response.get("symbol") or []:
+                if item.get("enabled", True) is False or not item.get("symbolName"):
+                    continue
+                symbols.setdefault(symbol_key(item["symbolName"]), item)
+            self._symbols = symbols
+            self._symbols_loaded_at = time_module.monotonic()
+            return symbols
 
     async def symbol_id(self, symbol: str) -> int:
         """symbolId pro symbol aplikace; neznámý symbol = ValueError."""
@@ -525,12 +551,27 @@ class CTraderClient:
         return int(item["symbolId"])
 
     async def digits(self, symbol_id: int) -> int:
-        """Počet desetinných míst ceny symbolu (podrobnosti symbolu; cachuje se)."""
-        if symbol_id not in self._digits:
-            response = await self._account_request(SYMBOL_BY_ID_REQ, {"symbolId": [symbol_id]})
-            for item in response.get("symbol") or []:
-                self._digits[int(item["symbolId"])] = int(item.get("digits", 5))
-        return self._digits.get(symbol_id, 5)
+        """Počet desetinných míst ceny symbolu (podrobnosti symbolu; cachuje se).
+
+        Souběžné dotazy na různé symboly se spojí do jednoho.
+        """
+        while symbol_id not in self._digits:
+            self._digits_wanted.add(symbol_id)
+            if self._digits_task is None or self._digits_task.done():
+                self._digits_task = asyncio.create_task(self._load_digits())
+            # Zrušení jednoho čekajícího nesmí zrušit dotaz ostatním
+            await asyncio.shield(self._digits_task)
+        return self._digits[symbol_id]
+
+    async def _load_digits(self) -> None:
+        """Načte přesnost cen všech čekajících symbolů jedním dotazem (neznámý symbol = 5 míst)."""
+        # Ostatní souběžní zájemci se stihnou přidat
+        await asyncio.sleep(0)
+        wanted = sorted(self._digits_wanted)
+        self._digits_wanted.clear()
+        response = await self._account_request(SYMBOL_BY_ID_REQ, {"symbolId": wanted})
+        found = {int(item["symbolId"]): int(item.get("digits", 5)) for item in response.get("symbol") or []}
+        self._digits.update({symbol_id: found.get(symbol_id, 5) for symbol_id in wanted})
 
     # ---------- historie ----------
 
@@ -549,7 +590,6 @@ class CTraderClient:
             chunk_start = max(start_ms, chunk_end - max_range + 1)
             to_ms = chunk_end
             for _ in range(MAX_PAGES):
-                await self._history_limiter.acquire()
                 response = await self._account_request(GET_TRENDBARS_REQ, {
                     "fromTimestamp": chunk_start, "toTimestamp": to_ms, "period": period, "symbolId": symbol_id,
                 })
@@ -579,10 +619,18 @@ class CTraderClient:
         digits = await self.digits(symbol_id)
         key = (symbol_id, period)
         queue = queue if queue is not None else asyncio.Queue()
-        is_new = key not in self._subscribers
         self._subscribers.setdefault(key, set()).add(queue)
-        if is_new:
-            await self._subscribe_remote(symbol_id, period)
+        # Rozhoduje potvrzení serverem, ne počet odběratelů: po neúspěšném
+        # přihlášení ho zkusí znovu každý další odběratel
+        if key not in self._subscribed:
+            try:
+                await self._sync_subscription(symbol_id, period)
+            except BaseException:
+                # Frontu neúspěšného (i zrušeného) odběratele nikdo nečte – nesmí se plnit
+                await self.unsubscribe(key, queue)
+                raise
+        elif bar := self._last_bars.get(key):
+            queue.put_nowait(bar)
         return key, queue, digits
 
     async def unsubscribe(self, key: tuple[int, int], queue: asyncio.Queue) -> None:
@@ -594,33 +642,46 @@ class CTraderClient:
         if subscribers:
             return
         del self._subscribers[key]
-        symbol_id, period = key
-        last_of_symbol = not any(other_id == symbol_id for other_id, _ in self._subscribers)
-        if last_of_symbol:
-            # Bez odběru spotů by bid zastaral
-            self._last_bid.pop(symbol_id, None)
-        if self._ws is None:
-            return
+        self._last_bars.pop(key, None)
         try:
-            await self._account_request(UNSUBSCRIBE_LIVE_TRENDBAR_REQ, {"period": period, "symbolId": symbol_id}, connect=False)
-            if last_of_symbol:
-                await self._account_request(UNSUBSCRIBE_SPOTS_REQ, {"symbolId": [symbol_id]}, connect=False)
+            await self._sync_subscription(*key)
         except Exception:
             # Spojení padá nebo odběr už neexistuje – nic dalšího není potřeba
             pass
 
-    async def _subscribe_remote(self, symbol_id: int, period: int) -> None:
-        """Na serveru přihlásí spoty symbolu (podmínka živých barů) a živý bar periody."""
-        for payload_type, payload in (
-            (SUBSCRIBE_SPOTS_REQ, {"symbolId": [symbol_id]}),
-            (SUBSCRIBE_LIVE_TRENDBAR_REQ, {"period": period, "symbolId": symbol_id}),
-        ):
-            try:
-                await self._account_request(payload_type, payload, connect=False)
-            except CTraderError as exc:
-                # Spoty symbolu už odebíráme kvůli jiné periodě
-                if exc.code != "ALREADY_SUBSCRIBED":
-                    raise
+    async def _sync_subscription(self, symbol_id: int, period: int) -> None:
+        """Srovná odběr živého baru na serveru se zájmem odběratelů (přihlásí ho, nebo odhlásí).
+
+        Změny jednoho symbolu jdou po sobě a rozhodují se až podle zájmu v dané
+        chvíli: odhlášení, které čeká ve frontě, tak nezruší odběr mezitím znovu
+        přihlášený. Živé bary vyžadují i odběr spotů symbolu.
+        """
+        key = (symbol_id, period)
+        async with self._symbol_locks.setdefault(symbol_id, asyncio.Lock()):
+            if key in self._subscribers:
+                if symbol_id not in self._spots:
+                    await self._change_subscription(SUBSCRIBE_SPOTS_REQ, {"symbolId": [symbol_id]})
+                    self._spots.add(symbol_id)
+                if key not in self._subscribed:
+                    await self._change_subscription(SUBSCRIBE_LIVE_TRENDBAR_REQ, {"period": period, "symbolId": symbol_id})
+                    self._subscribed.add(key)
+                return
+            if key in self._subscribed:
+                self._subscribed.discard(key)
+                await self._change_subscription(UNSUBSCRIBE_LIVE_TRENDBAR_REQ, {"period": period, "symbolId": symbol_id})
+            if symbol_id in self._spots and not any(other_id == symbol_id for other_id, _ in self._subscribers):
+                self._spots.discard(symbol_id)
+                # Bez odběru spotů by bid zastaral
+                self._last_bid.pop(symbol_id, None)
+                await self._change_subscription(UNSUBSCRIBE_SPOTS_REQ, {"symbolId": [symbol_id]})
+
+    async def _change_subscription(self, payload_type: int, payload: dict) -> None:
+        """Pošle změnu odběru v otevřeném spojení; už přihlášený odběr není chyba."""
+        try:
+            await self._account_request(payload_type, payload, connect=False)
+        except CTraderError as exc:
+            if exc.code != "ALREADY_SUBSCRIBED":
+                raise
 
     def _dispatch_spot(self, payload: dict) -> None:
         """Živé bary ze spot události doplní o close (bid) a rozdělí odběratelům (symbol + perioda)."""
@@ -632,7 +693,10 @@ class CTraderClient:
         for raw_bar in payload.get("trendbar") or []:
             bar = complete_live_bar(raw_bar, bid)
             key = (symbol_id, int(bar.get("period", 1)))
-            for queue in self._subscribers.get(key, ()):
+            subscribers = self._subscribers.get(key, ())
+            if subscribers:
+                self._last_bars[key] = bar
+            for queue in subscribers:
                 queue.put_nowait(bar)
 
     async def live_bar(self, symbol: str, period: int) -> Optional[Candle]:
@@ -640,8 +704,8 @@ class CTraderClient:
 
         Trendbary historie jsou jen uzavřené bary, rozpracovaný bar posílá
         server jen ve spot událostech. Odběr se proto přihlásí a drží
-        LIVE_BAR_HOLD_S od posledního dotazu, takže opakované dotazy (scanner,
-        watchlist) jsou okamžité. Po přihlášení se na první bar čeká nejvýš
+        LIVE_BAR_HOLD_S od posledního dotazu, takže opakované dotazy (watchlist)
+        jsou okamžité. Po přihlášení se na první bar čeká nejvýš
         LIVE_BAR_WAIT_S.
         """
         now = time_module.monotonic()
@@ -656,9 +720,10 @@ class CTraderClient:
             held = self._held[key] = HeldLiveBar(now + LIVE_BAR_HOLD_S)
             try:
                 await self.subscribe(symbol, period, held)
-            except Exception:
+            except BaseException:
+                # Odběratele po neúspěchu (i zrušení) odhlásí subscribe; bez odběru
+                # by držený bar zůstal navždy prázdný
                 self._held.pop(key, None)
-                await self.unsubscribe(key, held)
                 raise
             await held.wait(LIVE_BAR_WAIT_S)
         return decode_trendbar(held.bar, await self.digits(symbol_id)) if held.bar else None
@@ -704,6 +769,8 @@ class CTraderProvider(DataProvider):
     name = "cTrader"
     supports_stream = True
     is_live = True
+    mass_stream = True
+    empty_history_final = True
 
     def __init__(self) -> None:
         # Nativní periody a složené timeframy (bez periody, viz self.aggregated)

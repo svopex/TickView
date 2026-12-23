@@ -15,6 +15,7 @@ import uuid
 from dataclasses import asdict
 from typing import Optional
 
+import numpy as np
 import pandas as pd
 
 from tickview.i18n import tr
@@ -226,17 +227,17 @@ def detect_tick(candles: list[Candle]) -> float:
 
     Stejný postup jako přesnost cen v JS grafu: forex 0.00001, akcie 0.01.
     """
-    counts = []
-    for candle in candles[-300:]:
-        for value in (candle.open, candle.high, candle.low, candle.close):
-            text = f"{value:.8f}".rstrip("0")
-            dot = text.find(".")
-            counts.append(0 if dot < 0 else len(text) - dot - 1)
-    if not counts:
+    prices = np.array([(candle.open, candle.high, candle.low, candle.close) for candle in candles[-300:]], dtype=float)
+    if not prices.size:
         return 0.01
-    counts.sort()
-    decimals = min(8, max(2, counts[int((len(counts) - 1) * 0.9)]))
-    return 10.0 ** -decimals
+    # Ceny v jednotkách 8. desetinného místa; cena má nejvýš d míst, když je
+    # dělitelná 10^(8−d) – hledá se nejmenší d, které stačí 90 % cen
+    units = np.rint(prices.ravel() * 1e8).astype("int64")
+    enough = int((units.size - 1) * 0.9) + 1
+    for decimals in range(2, 8):
+        if np.count_nonzero(units % 10 ** (8 - decimals) == 0) >= enough:
+            return 10.0 ** -decimals
+    return 1e-8
 
 
 def make_context(
@@ -288,15 +289,17 @@ def context_for(provider, symbol: str, timeframe: str, candles: list[Candle], *,
 
 def candles_frame(candles: list[Candle]) -> pd.DataFrame:
     """Svíčky jako DataFrame pro indikátory (time v sekundách UTC, OHLCV)."""
+    # Hotová pole numpy: pandas by typ každého seznamu odvozoval po prvcích
     return pd.DataFrame(
         {
-            "time": [candle.open_time // 1000 for candle in candles],
-            "open": [candle.open for candle in candles],
-            "high": [candle.high for candle in candles],
-            "low": [candle.low for candle in candles],
-            "close": [candle.close for candle in candles],
-            "volume": [candle.volume for candle in candles],
-        }
+            "time": np.array([candle.open_time // 1000 for candle in candles], dtype="int64"),
+            "open": np.array([candle.open for candle in candles], dtype=float),
+            "high": np.array([candle.high for candle in candles], dtype=float),
+            "low": np.array([candle.low for candle in candles], dtype=float),
+            "close": np.array([candle.close for candle in candles], dtype=float),
+            "volume": np.array([candle.volume for candle in candles], dtype=float),
+        },
+        copy=False,
     )
 
 

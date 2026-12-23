@@ -1137,7 +1137,7 @@ window.TickViewChart = (function () {
     mainHost.addEventListener(
       'mousedown',
       (event) => {
-        if (event.button !== 0 || s.overlay.mode) return;
+        if (event.button !== 0 || s.overlay.mode || onOverviewLink(event)) return;
         const { x, y } = localPoint(s, event);
         if (startReplayInteraction(s, x, y)) {
           event.stopPropagation();
@@ -1250,7 +1250,7 @@ window.TickViewChart = (function () {
     mainHost.addEventListener(
       'dblclick',
       (event) => {
-        if (s.overlay.mode) return;
+        if (s.overlay.mode || onOverviewLink(event)) return;
         const { x, y } = localPoint(s, event);
         const index = s.locked ? -1 : hitTest(s, x, y);
         const drawing = s.overlay.drawings[index];
@@ -1387,11 +1387,8 @@ window.TickViewChart = (function () {
     window.addEventListener('resize', () => positionFavorites());
     const grid = document.querySelector('.chart-grid');
     if (grid) new ResizeObserver(() => positionFavorites()).observe(grid);
-    // Tikající hodiny ve stavové liště v pásmu aktivního grafu a odpočty tabulek scanneru
-    setInterval(() => {
-      updateClock(activeState());
-      for (const s of state.values()) updateOverviewCountdown(s);
-    }, 1000);
+    // Tikající hodiny ve stavové liště v pásmu aktivního grafu
+    setInterval(() => updateClock(activeState()), 1000);
   }
 
   // Konec tažení kresby: změnu bodů pošle k uložení (jen když se reálně posunula)
@@ -3444,12 +3441,16 @@ window.TickViewChart = (function () {
     ctx.restore();
   }
 
+  // Míří událost myši na ticker v tabulce scanneru? Pak nepatří kresbám pod tabulkou
+  function onOverviewLink(event) {
+    return Boolean(event.target.closest('.overview-link'));
+  }
+
   // Přehled scanneru v grafu (tabulka jako table v Pine): hlavička,
   // řádky symbol + stav obarvené podle směru, nebo poznámka; null = skrýt
   function setOverview(id, data) {
     const s = state.get(id);
     if (!s) return;
-    s.overviewCountdown = null;
     if (!data) {
       if (s.overviewEl) s.overviewEl.remove();
       s.overviewEl = null;
@@ -3471,54 +3472,29 @@ window.TickViewChart = (function () {
     const rows = data.rows.length ? data.rows : [{ symbol: data.note, text: '-', kind: 'none' }];
     for (const row of rows) {
       const tr = el('tr');
-      tr.appendChild(el('td', 'overview-symbol', row.symbol));
+      const symbol = el('td', 'overview-symbol', row.symbol);
+      // Klik na ticker přepne graf na symbol a timeframe scanneru (zbytek tabulky
+      // myš propouští do grafu); poznámka a souhrn chyb klíč symbolu nemají
+      if (row.key) {
+        symbol.classList.add('overview-link');
+        symbol.title = tvTr('Zobrazit v grafu');
+        symbol.addEventListener('click', () => {
+          s.finishedQueue.push({ type: 'overview_symbol', key: row.key, timeframe: data.timeframe });
+        });
+      }
+      tr.appendChild(symbol);
       tr.appendChild(el('td', 'overview-status overview-' + row.kind, row.text));
       table.appendChild(tr);
     }
-    // Zápatí: průběh běžícího přepočtu, jinak odpočet do dalšího přepočtu
-    // (termín v čase prohlížeče – server posílá zbývající ms, ne absolutní čas)
+    // Zápatí přes oba sloupce: průběh načítání (řádky zatím nejsou úplné)
     if (data.progress) {
-      overviewFooter(table, data.progress);
-    } else if (data.next_scan_in != null) {
-      const cell = overviewFooter(table, '');
-      // Klik na odpočet spustí přepočet hned (zbytek tabulky myš propouští do grafu);
-      // do výsledku zápatí ukazuje „počítám…“ jako po uplynutí termínu
-      cell.classList.add('overview-rescan');
-      cell.title = tvTr('Přepočítat teď');
-      for (const type of ['pointerdown', 'mousedown']) cell.addEventListener(type, (e) => e.stopPropagation());
-      cell.addEventListener('click', (e) => {
-        e.stopPropagation();
-        s.overviewCountdown.deadline = 0;
-        updateOverviewCountdown(s);
-        s.finishedQueue.push({ type: 'scanner_rescan' });
-      });
-      s.overviewCountdown = { cell: cell, deadline: Date.now() + data.next_scan_in };
-      updateOverviewCountdown(s);
+      const footer = el('tr');
+      const cell = el('td', 'overview-progress', data.progress);
+      cell.colSpan = 2;
+      footer.appendChild(cell);
+      table.appendChild(footer);
     }
     box.appendChild(table);
-  }
-
-  // Přidá do tabulky scanneru řádek zápatí přes oba sloupce s textem; vrací jeho buňku
-  function overviewFooter(table, text) {
-    const row = el('tr');
-    const cell = el('td', 'overview-countdown', text);
-    cell.colSpan = 2;
-    row.appendChild(cell);
-    table.appendChild(row);
-    return cell;
-  }
-
-  // Obnoví text odpočtu tabulky scanneru („další přepočet za 0:42“);
-  // po uplynutí termínu „počítám…“ až do příchodu nového výsledku
-  function updateOverviewCountdown(s) {
-    const countdown = s.overviewCountdown;
-    if (!countdown) return;
-    const left = Math.ceil((countdown.deadline - Date.now()) / 1000);
-    const text = left > 0
-      ? tvTr('další přepočet za {time}').replace('{time}', Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'))
-      : tvTr('počítám…');
-    // Beze změny textu DOM nepřepisujeme (po termínu stojí „počítám…“)
-    if (countdown.cell.textContent !== text) countdown.cell.textContent = text;
   }
 
   // Tabulka indikátoru (jako table v Pine): nadpis, řádky popisek – hodnota

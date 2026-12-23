@@ -138,6 +138,13 @@ def merge_candle(candles: list["Candle"], candle: "Candle") -> None:
         candles.append(candle)
 
 
+def merge_candles(candles: list["Candle"], newer: list["Candle"]) -> list["Candle"]:
+    """Sloučí dvě řady svíček podle času otevření (vzestupně); při shodě platí svíčka z newer."""
+    merged = {candle.open_time: candle for candle in candles}
+    merged.update((candle.open_time, candle) for candle in newer)
+    return [merged[open_time] for open_time in sorted(merged)]
+
+
 def fresh_tail(shown: list["Candle"], fresh: list["Candle"]) -> Optional[list["Candle"]]:
     """Konec čerstvě stažených svíček, který stačí doplnit do zobrazených; None = vyměnit celý dataset.
 
@@ -494,6 +501,13 @@ class DataProvider(ABC):
     supports_stream: bool = False
     # True = živý stream (websocket), False = polling/zpožděná data (štítek v UI)
     is_live: bool = False
+    # True = stream posílá změny sám (push) a zdroj unese odběr desítek symbolů
+    # naráz; scanner z něj drží svíčky v paměti. Zdroje s pollingem nebo s limitem
+    # odběrů (Yahoo, Alpaca, IBKR) scanner místo toho dotazuje jednou za minutu
+    mass_stream: bool = False
+    # True = zdroj chyby historie vyhazuje, prázdná odpověď tedy znamená, že v úseku
+    # svíčky nejsou (víkend); cache pak takový starší úsek znovu nestahuje
+    empty_history_final: bool = False
     # Úsek před současností (ms), jehož svíčky se u zdroje ještě mohou změnit
     # (zpožděná data, u Alpaca IEX nahrazovaný SIP); cache ho nepovažuje
     # za kompletně stažený

@@ -12,6 +12,7 @@ from typing import Callable, Optional
 from tickview.i18n import tr
 from tickview.logic.volume import VOLUME_TIMEFRAMES, merge_volume, volume_fetch_span
 from tickview.providers.base import (
+    DAY_MS,
     SPIKE_NEIGHBORS,
     TIMEFRAME_MS,
     Candle,
@@ -19,6 +20,7 @@ from tickview.providers.base import (
     clean_float32_price,
     clip_spikes,
     is_closed,
+    merge_candles,
     utc_now_ms,
 )
 
@@ -330,6 +332,26 @@ class KlineCache:
             (source, symbol, timeframe, start_ms, start_ms, end_ms, end_ms),
         )
         return cur.fetchall()
+
+    async def load_recent(
+        self, keys: list[tuple[str, str, str]], end_ms: int, count: int
+    ) -> list[tuple[list[Candle], list[tuple[int, int]]]]:
+        """Posledních count svíček před end_ms a stažené intervaly pro mnoho symbolů jedním voláním.
+
+        Parametry:
+            keys: trojice (zdroj, symbol, timeframe); výsledky jsou ve stejném pořadí.
+        """
+        async with self._lock:
+            return await asyncio.to_thread(self._load_recent_sync, keys, end_ms, count)
+
+    def _load_recent_sync(
+        self, keys: list[tuple[str, str, str]], end_ms: int, count: int
+    ) -> list[tuple[list[Candle], list[tuple[int, int]]]]:
+        result = []
+        for key in keys:
+            before, _after = self._neighbors_sync(*key, end_ms, end_ms, count)
+            result.append(([Candle(*row) for row in reversed(before)], self._fetched_ranges_sync(*key)))
+        return result
 
     async def neighbors(
         self, source: str, symbol: str, timeframe: str, start_ms: int, end_ms: int, count: int
@@ -1262,7 +1284,8 @@ async def fetch_history(
     streamu, starší verze aplikace). Do cache ukládáme jen uzavřené svíčky –
     rozpracovaná (poslední) svíčka by v ní jinak zůstala v neúplné podobě.
     Za stažený se interval zaznamená jen tehdy, když zdroj něco vrátil
-    (prázdná odpověď může být i chyba zdroje, např. yfinance chyby polyká),
+    (prázdná odpověď může být i chyba zdroje, např. yfinance chyby polyká;
+    u zdroje s empty_history_final platí i prázdná odpověď o starším úseku),
     a bez úseku před současností, ve kterém zpožděný zdroj ještě nemusí mít
     všechna data (provider.data_delay_ms).
 
@@ -1305,32 +1328,28 @@ async def _history_candles(
     """
     step_ms = TIMEFRAME_MS[timeframe]
     now_ms = utc_now_ms()
-    # Rozpracované svíčky ze sítě (open_time -> svíčka) – jen do výsledku, ne do cache
-    open_candles: dict[int, Candle] = {}
+    # Rozpracované svíčky ze sítě – jen do výsledku, ne do cache
+    open_candles: list[Candle] = []
     # Režim jen z cache chybějící úseky nestahuje
     if not cache_only:
         ranges = await cache.fetched_ranges(provider.id, symbol, timeframe)
-        verify_limit = now_ms - step_ms - provider.data_delay_ms
+        # Jak staré svíčky už zdroj určitě zapsal
+        settle_ms = step_ms + provider.data_delay_ms
         for missing_start, missing_end in uncovered_ranges(start_ms, end_ms, ranges, step_ms):
             candles = await provider.history(symbol, timeframe, missing_start, missing_end)
             closed = [c for c in candles if is_closed(c, step_ms, now_ms)]
-            open_candles.update(
-                (c.open_time, c) for c in candles if not is_closed(c, step_ms, now_ms)
-            )
+            open_candles += [c for c in candles if not is_closed(c, step_ms, now_ms)]
             await cache.store(provider.id, symbol, timeframe, closed)
-            verified_end = min(missing_end, verify_limit)
-            if candles and verified_end >= missing_start:
+            # Prázdná odpověď platí jen u zdroje, který chyby vyhazuje, a u části starší
+            # než den (díra přes víkend) – poslední svíčky může zapsat se zpožděním
+            verified_end = min(missing_end, now_ms - (settle_ms if candles else max(settle_ms, DAY_MS)))
+            if (candles or provider.empty_history_final) and verified_end >= missing_start:
                 await cache.add_fetched_range(provider.id, symbol, timeframe, missing_start, verified_end)
     result = await cache.load(provider.id, symbol, timeframe, start_ms, end_ms)
     if open_candles:
         # Rozpracované svíčky z požadovaného intervalu doplníme do výsledku
-        # (přepíší případný starší záznam z cache) a znovu seřadíme podle času
-        merged = {c.open_time: c for c in result}
-        merged.update(
-            (open_time, c) for open_time, c in open_candles.items()
-            if start_ms <= open_time <= end_ms
-        )
-        result = [merged[open_time] for open_time in sorted(merged)]
+        # (přepíší případný starší záznam z cache)
+        result = merge_candles(result, [c for c in open_candles if start_ms <= c.open_time <= end_ms])
     # Chybné knoty (střed bid/ask, chybné obchody) se zastřihují až při čtení – cache
     # drží surová data; okolí z cache i za okraji úseku, aby filtr měl s čím
     # srovnávat i u krátkých úseků a na začátku týdne
@@ -1453,3 +1472,38 @@ async def fetch_recent(
         end_ms = start_ms - 1
         span_ms *= 2
     return candles
+
+
+async def cached_recent(
+    cache: KlineCache, wanted: list[tuple[DataProvider, str, str, int]]
+) -> list[Optional[list[Candle]]]:
+    """Poslední uložené svíčky mnoha symbolů jedním čtením z cache, bez sítě (start scanneru).
+
+    Svíčky jsou upravené jako z fetch_history. None = v cache okno celé není
+    (málo svíček, nestažený úsek), nebo mu chybí objem z jiného zdroje.
+
+    Parametry:
+        wanted: (zdroj, symbol, timeframe, počet svíček); výsledky jsou ve stejném pořadí.
+    """
+    if not wanted:
+        return []
+    keys = [(provider.id, symbol, timeframe) for provider, symbol, timeframe, _count in wanted]
+    # Svíčky navíc před oknem potřebuje filtr chybných knotů
+    longest = max(count for *_key, count in wanted) + SPIKE_NEIGHBORS
+    result: list[Optional[list[Candle]]] = []
+    for (provider, symbol, timeframe, count), (candles, ranges) in zip(
+        wanted, await cache.load_recent(keys, utc_now_ms(), longest)
+    ):
+        window = candles[-count:]
+        if (
+            len(window) < count
+            or uncovered_ranges(window[0].open_time, window[-1].open_time, ranges, TIMEFRAME_MS[timeframe])
+            or volume_source(provider, symbol, timeframe)
+        ):
+            result.append(None)
+            continue
+        # Upraví i svíčky okna (jsou to tytéž objekty)
+        if provider.has_price_spikes(symbol):
+            clip_spikes(candles)
+        result.append(window)
+    return result

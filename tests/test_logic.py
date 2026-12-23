@@ -22,6 +22,7 @@ from tickview.logic.cache import KlineCache, fetch_history, uncovered_ranges
 from tickview.indicators.builtin import BUILTIN_INDICATORS
 from tickview.indicators.compute import (
     compute_indicators,
+    detect_tick,
     indicator_color,
     load_saved_indicators,
     move_indicator,
@@ -104,7 +105,11 @@ class FakeProvider:
     """
 
     id = "fake"
+    name = "Fake"
+    timeframes = {"1h": "1h"}
     data_delay_ms = 0
+    mass_stream = False
+    empty_history_final = False
 
     def __init__(self) -> None:
         self.calls: list[tuple[int, int]] = []
@@ -114,6 +119,15 @@ class FakeProvider:
 
     def lacks_volume(self, symbol: str) -> bool:
         return False
+
+    def symbol_kind(self, symbol: str) -> str:
+        return "forex"
+
+    def exchange_timezone(self, symbol: str) -> str:
+        return "UTC"
+
+    def price_tick(self, symbol: str, price: float):
+        return None
 
     async def history(self, symbol: str, timeframe: str, start_ms: int, end_ms: int) -> list[Candle]:
         self.calls.append((start_ms, end_ms))
@@ -126,8 +140,8 @@ class FakeProvider:
         ]
 
 
-class FetchHistoryTest(unittest.IsolatedAsyncioTestCase):
-    """Skládání historie z cache a sítě."""
+class CacheTestCase(unittest.IsolatedAsyncioTestCase):
+    """Základ testů s dočasnou databází (self.cache)."""
 
     async def asyncSetUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -137,6 +151,10 @@ class FetchHistoryTest(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self) -> None:
         await self.cache.close()
         self.tmp.cleanup()
+
+
+class FetchHistoryTest(CacheTestCase):
+    """Skládání historie z cache a sítě."""
 
     async def test_quote_spikes_clipped_on_read(self) -> None:
         # Zdroj s chybnými knoty z kotací: cache drží surová data, výsledek je zastřižený
@@ -273,6 +291,18 @@ class IndicatorsTest(unittest.TestCase):
         # Indikátory bez dat zůstanou v legendě (lze je nastavit / odebrat)
         self.assertEqual([group["id"] for group in payload["groups"]], ["a", "b", "c", "d"])
         self.assertTrue(all(group["pane"] is None for group in payload["groups"]))
+
+    def test_detect_tick(self) -> None:
+        # Přesnost z desetinných míst cen; desetina odchylek (např. průměrované ceny) ji nezmění
+        cases = [
+            ([1.10001, 1.1, 1.10023], 1e-5), ([101.5, 100.0, 99.25], 0.01), ([4000.0], 0.01),
+            ([0.00000123], 1e-8), ([150.123, 150.1], 1e-3), ([], 0.01),
+            ([1.1001] * 19 + [1.10005], 1e-4),
+        ]
+        for prices, tick in cases:
+            with self.subTest(prices=prices[:3]):
+                candles = [Candle(index, price, price, price, price, 0.0) for index, price in enumerate(prices)]
+                self.assertAlmostEqual(detect_tick(candles), tick, places=12)
 
     def test_all_indicators_compute(self) -> None:
         # Každý definovaný indikátor dá nad dostatečnou historií aspoň jednu sérii

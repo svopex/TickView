@@ -178,6 +178,13 @@ def error_row(source: str, symbol: str, message: str) -> dict:
     return row
 
 
+def waiting_row(source: str, symbol: str) -> dict:
+    """Řádek scanneru pro symbol, jehož svíčky se teprve stahují."""
+    row = symbol_row(source, symbol, [], 0, None)
+    row["waiting"] = True
+    return row
+
+
 def has_signal(row: dict) -> bool:
     return row["long"] is not None or row["short"] is not None
 
@@ -213,35 +220,34 @@ def row_label(row: dict, strip_prefix: bool) -> str:
     return row["symbol"] if strip_prefix else row["key"]
 
 
-def overview_payload(job: dict, results: Optional[dict], progress: Optional[tuple[int, int]] = None,
-                     next_scan_at: Optional[int] = None) -> Optional[dict]:
+def overview_payload(job: dict, results: Optional[dict]) -> Optional[dict]:
     """Data tabulky scanneru pro graf; None = tabulka se nezobrazuje.
 
     Tabulka jako table v Pine: hlavička „<název indikátoru> (1h) | Signál (svíčka)“,
     řádky symbol + stav (barva podle směru); místo řádků poznámka, když
-    výsledek ještě není nebo žádný trh nemá signál.
+    výsledek ještě není nebo žádný trh nemá signál. Klíč řádku a timeframe scanu
+    slouží kliknutí na ticker (přepne graf na symbol a timeframe signálu).
 
     Parametry:
         job: úloha scanneru (make_job).
-        results: poslední výsledek úlohy {"rows", "scanned_at"} (None = ještě nepočítáno).
-        progress: průběh běžícího přepočtu (hotové symboly, všechny) do poznámky „počítám…“,
-            u hotového výsledku do zápatí (řádky zatím ukazují poslední výsledek).
-        next_scan_at: termín dalšího přepočtu (ms UTC) pro odpočet pod tabulkou; None = bez odpočtu
-            (výsledek ještě není).
+        results: poslední výsledek úlohy {"rows", "progress"} (None = ještě nepočítáno); průběh
+            načítání (symboly s úplnými svíčkami, všechny) se ukáže v zápatí, bez řádků v poznámce.
     """
     config = job["config"]
     if config["position"] == "off":
         return None
-    note = ""
     rows: list[dict] = []
-    progress_text = tr("počítám… {done}/{total}").format(done=progress[0], total=progress[1]) if progress else None
-    footer_progress = None
-    if not results or not results["scanned_at"]:
-        note = progress_text or tr("počítám…")
-    else:
+    # Bez výsledku, nebo se svíčky některých symbolů teprve stahují
+    loading, progress = True, None
+    if results:
+        loading = any(row.get("waiting") for row in results["rows"])
+        if results["progress"]:
+            done, total = results["progress"]
+            progress = tr("počítám… {done}/{total}").format(done=done, total=total)
         rows = [
-            {"symbol": row_label(row, config["strip_prefix"]),
-             "text": tr("chyba") if row.get("error") else status_text(row) or "—",
+            {"key": row["key"],
+             "symbol": row_label(row, config["strip_prefix"]),
+             "text": tr("chyba") if row.get("error") else status_text(row) or ("…" if row.get("waiting") else "—"),
              "kind": status_kind(row)}
             for row in visible_rows(results["rows"], config["only_hits"])
         ]
@@ -255,19 +261,22 @@ def overview_payload(job: dict, results: Optional[dict], progress: Optional[tupl
             if len(errors) > ERROR_NAMES_MAX:
                 symbols += f" +{len(errors) - ERROR_NAMES_MAX}"
             rows.append({"symbol": tr("{symbols} bez dat").format(symbols=symbols), "text": tr("chyba"), "kind": "error"})
-        if not rows:
-            note = tr("žádný signál")
-        footer_progress = progress_text
+    if rows:
+        note = ""
+    elif loading:
+        note = progress or tr("počítám…")
+    else:
+        # O „žádném signálu“ se dá mluvit až po načtení všech symbolů
+        note = tr("žádný signál")
     return {
         "title": f"{tr(job['title'])} ({config['timeframe']})",
+        "timeframe": config["timeframe"],
         "header": tr("Signál (svíčka)"),
         "rows": rows,
         "note": note,
         "position": config["position"],
         "size": config["size"],
-        # Odpočet do dalšího přepočtu (prohlížeč ho dopočítává po sekundách)
-        "next_scan_at": next_scan_at,
-        "progress": footer_progress,
+        "progress": progress if rows or not loading else None,
     }
 
 

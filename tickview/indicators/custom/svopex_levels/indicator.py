@@ -14,7 +14,9 @@ TickView nad symboly z těchto vstupů. Noční upozornění z Pine jsou obecné
 """
 
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
+from functools import cached_property
+from typing import Optional
 from zoneinfo import ZoneInfo
 
 from tickview.indicators.api import N_, Context, Indicator, Param, Result, Segment, Signal, scanner_params
@@ -228,15 +230,17 @@ class _Computation:
 
         # Obrácené řady: index 0 = poslední svíčka (Pine série open[idx], high[idx]…)
         def reverse(column: str) -> list[float]:
-            return [float(value) for value in df[column].to_numpy()[::-1]] + tail
+            return df[column].to_numpy(dtype=float)[::-1].tolist() + tail
 
         self.open = reverse("open")
         self.high = reverse("high")
         self.low = reverse("low")
         self.close = reverse("close")
-        self.time = [int(value) for value in df["time"].to_numpy()[::-1]]
-        self.mid = [(h + l) / 2 for h, l in zip(self.high, self.low)]
-        self.midnight = self._midnight_flags()
+        self.time = df["time"].to_numpy(dtype="int64")[::-1].tolist()
+        # Půlnoční svíčky: pásmo pro hodinu (None = neřeší se) a příznaky zjištěné
+        # až při dotazu – většina výpočtů scanneru se na ně vůbec nezeptá
+        self._midnight_zone = self._find_midnight_zone()
+        self._midnight: list[Optional[bool]] = [None] * n
         self.acs = self._average_candle_size()
         # Forex na H1 má v MQL vlastní minimální / maximální velikost svíčky (v tickách)
         self.forex_h1 = ctx.timeframe == "1h" and ctx.kind == "forex"
@@ -248,6 +252,11 @@ class _Computation:
 
     # ---------- příprava ----------
 
+    @cached_property
+    def mid(self) -> list[float]:
+        """Středy svíček; počítají se až při testu „brát zdola“ (bez kandidáta formace nejsou potřeba)."""
+        return [(h + l) / 2 for h, l in zip(self.high, self.low)]
+
     def _average_candle_size(self) -> float:
         """ta.sma(high - low, bars_to_process) na poslední svíčce; málo dat = NaN (jako v Pine)."""
         length = self.p["bars_to_process"]
@@ -255,25 +264,27 @@ class _Computation:
             return NAN
         return sum(self.high[i] - self.low[i] for i in range(length)) / length
 
-    def _midnight_flags(self) -> list[bool]:
-        """f_pulnoc pro každou svíčku: hodina půlnoční svíčky mimo pondělí (na TF pod H2)."""
+    def _find_midnight_zone(self) -> Optional[tzinfo]:
+        """Časové pásmo hodiny půlnoční svíčky; None = půlnoční svíčky se neřeší (vypnuto, TF od H2 výš)."""
         p = self.p
-        flags = [False] * self.n
         if not p["skip_midnight_candles"] or (self.ctx.step_ms and self.ctx.step_ms >= MIDNIGHT_MAX_STEP_MS):
-            return flags
+            return None
         tz_name = self.ctx.exchange_timezone if p["midnight_timezone"] == "exchange" else p["midnight_timezone"]
         try:
-            zone = ZoneInfo(tz_name)
+            return ZoneInfo(tz_name)
         except Exception:
-            zone = timezone.utc
-        for idx, time_s in enumerate(self.time):
-            local = datetime.fromtimestamp(time_s, tz=zone)
-            # Pondělní půlnoc se bere jako validní svíčka
-            flags[idx] = local.hour == p["midnight_hour"] and local.weekday() != 0
-        return flags
+            return timezone.utc
 
     def is_midnight(self, idx: int) -> bool:
-        return 0 <= idx < self.n and self.midnight[idx]
+        """f_pulnoc: svíčka s hodinou půlnoční svíčky mimo pondělí."""
+        if self._midnight_zone is None or not 0 <= idx < self.n:
+            return False
+        flag = self._midnight[idx]
+        if flag is None:
+            local = datetime.fromtimestamp(self.time[idx], tz=self._midnight_zone)
+            # Pondělní půlnoc se bere jako validní svíčka
+            flag = self._midnight[idx] = local.hour == self.p["midnight_hour"] and local.weekday() != 0
+        return flag
 
     # ---------- velikost svíčky a poloha v grafu ----------
 

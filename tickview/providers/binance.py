@@ -42,6 +42,7 @@ class BinanceProvider(DataProvider):
     supports_stream = True
     # Websocket = skutečně živá data (štítek „živě“)
     is_live = True
+    mass_stream = True
 
     def __init__(self) -> None:
         # Mapování kanonických timeframeů na intervaly Binance; timeframy, které

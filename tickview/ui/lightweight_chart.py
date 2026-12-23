@@ -6,7 +6,7 @@ import uuid
 from nicegui import ui
 
 from tickview.logic.styles import CHART_DEFAULTS
-from tickview.providers.base import Candle, utc_now_ms
+from tickview.providers.base import Candle
 
 
 class LightweightChart(ui.element):
@@ -217,15 +217,10 @@ class LightweightChart(ui.element):
         """Tabulka scanneru v grafu (logic.scanner.overview_payload); None = skrýt.
 
         Stejná data se znovu neposílají (scanner hlásí výsledky všem grafům).
-        Termín dalšího přepočtu jde do prohlížeče jako zbývající čas (next_scan_in, ms),
-        aby odpočet nezávisel na rozdílu hodin serveru a prohlížeče.
         """
         if data == self._overview:
             return
         self._overview = data
-        if data and data.get("next_scan_at") is not None:
-            data = dict(data)
-            data["next_scan_in"] = data.pop("next_scan_at") - utc_now_ms()
         self._call("setOverview", data)
 
     def set_alert_lines(self, lines: list[dict]) -> None:

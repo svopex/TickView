@@ -2,6 +2,17 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.15.0
+
+- A scanner recalculation takes milliseconds instead of tens of seconds and the table refreshes every 5 s
+  (previously once a minute): candles are kept in memory and updated live from cTrader and Binance.
+  Yahoo, Alpaca and IBKR are still queried once a minute.
+- The first scanner calculation after startup or after adding the indicator uses candles from the database,
+  so the table is there immediately; symbols with anything missing are filled in as they download.
+- Clicking a ticker in the scanner table switches the chart to the symbol and to the scanner timeframe.
+- The countdown to the next recalculation is gone from the scanner table.
+- Empty stretches of cTrader history (weekends) are no longer downloaded again on every load.
+
 ## 0.14.1
 
 - `run.sh` recreates the virtual environment when the Python it was built on is gone from the system

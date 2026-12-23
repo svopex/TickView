@@ -2953,28 +2953,28 @@
   background: rgba(0, 0, 0, 0.6);
 }
 
+/* Ticker přepíná graf na symbol; zbytek tabulky myš propouští do grafu */
+.lwchart-overview .overview-link {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.lwchart-overview .overview-link:hover {
+  background: rgba(33, 150, 243, 0.7);
+}
+
 .overview-status.overview-long { background: rgba(76, 175, 80, 0.6); }
 .overview-status.overview-short { background: rgba(242, 54, 69, 0.6); }
 .overview-status.overview-both { background: rgba(255, 152, 0, 0.6); }
 .overview-status.overview-none,
 .overview-status.overview-error { background: rgba(120, 123, 134, 0.5); }
 
-/* Zápatí s odpočtem do dalšího přepočtu scanneru nebo průběhem přepočtu */
-.lwchart-overview td.overview-countdown {
+/* Zápatí s průběhem načítání scanneru */
+.lwchart-overview td.overview-progress {
   padding: 1px 10px;
   background: rgba(0, 0, 0, 0.45);
   color: #b2b5be;
   font-size: 0.85em;
-}
-
-/* Odpočet je klikací (přepočet hned), jinak tabulka myš propouští do grafu */
-.lwchart-overview td.overview-rescan {
-  pointer-events: auto;
-  cursor: pointer;
-}
-
-.lwchart-overview td.overview-rescan:hover {
-  color: #ffffff;
 }
 
 .overview-tiny { font-size: 10px; }

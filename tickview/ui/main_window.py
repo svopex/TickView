@@ -853,47 +853,71 @@ async def _build_index(
         refresh_session_button()
         paint_badge()
 
-    async def load_symbol(key, pane: ChartPane | None = None) -> None:
+    def sync_targets(kind: str, pane: ChartPane | None = None) -> list[ChartPane]:
+        """Grafy, kterých se změna týká: se synchronizací všechny, jinak jen aktivní.
+
+        Parametry:
+            kind: druh synchronizace (klíč Sync in layout: "symbol", "interval").
+            pane: jen tento graf, bez ohledu na synchronizaci.
+        """
+        if pane:
+            return [pane]
+        return list(panes) if state["sync"][kind] else [active()]
+
+    async def load_symbol(key, pane: ChartPane | None = None, timeframe: str | None = None) -> None:
         """Zobrazí symbol "zdroj:symbol" v aktivním grafu (nebo v pane).
 
         Se synchronizací symbolu (Sync in layout → Symbol) ho zobrazí všechny
         grafy rozložení.
+
+        Parametry:
+            key: symbol "zdroj:symbol".
+            pane: graf, kterému se symbol nastaví bez synchronizace (None = aktivní).
+            timeframe: zároveň přepnout na tento timeframe (None = ponechat); se
+                synchronizací intervalu ve všech grafech.
         """
         if not key or ":" not in str(key):
             return
-        target = pane or active()
-        targets = list(panes) if state["sync"]["symbol"] and pane is None else [target]
-        changed = [item for item in targets if item.set_symbol(str(key))]
+        changed = [item for item in sync_targets("symbol", pane) if item.set_symbol(str(key))]
         if not changed:
             return
+        if timeframe:
+            # Symbol i timeframe najednou = jedno načtení grafu; podporu timeframu
+            # posuzuje graf podle zdroje nového symbolu
+            changed += [
+                item for item in sync_targets("interval", pane)
+                if item.set_timeframe(timeframe) and item not in changed
+            ]
         if active() in changed:
             refresh_active_ui()
         # Grafy se načítají souběžně (každý má vlastní číslo načtení a zámek);
         # uložení rozložení a čáry alertů na načtení nečekají – načtení jde
         # první, aby jeho čtení cache nečekalo za zápisem rozložení
-        await asyncio.gather(*(item.reload_chart() for item in changed), save_layout(), push_alert_lines())
+        await asyncio.gather(*(item.reload_chart() for item in changed), save_and_push_overview(changed), push_alert_lines())
+
+    async def save_and_push_overview(changed: list[ChartPane]) -> None:
+        """Uloží rozložení a obnoví tabulky scanneru v grafech changed (jiný symbol nebo timeframe).
+
+        Tabulka závisí i na viditelnosti indikátoru na timeframu grafu a zdroj
+        grafu platí pro symboly scanneru bez prefixu.
+        """
+        await save_layout()
+        push_overview(changed)
 
     async def set_timeframe(value) -> None:
         # Stejná hodnota = jen programové nastavení přepínače (load_symbol,
         # refresh_timeframes) – graf už se načítá, znovu ho nespouštíme
         if not value or str(value) == active().timeframe:
             return
-        # Se synchronizací intervalu se timeframe změní ve všech grafech
-        await apply_timeframe(list(panes) if state["sync"]["interval"] else [active()], str(value))
+        await apply_timeframe(sync_targets("interval"), str(value))
 
     async def apply_timeframe(targets: list[ChartPane], value: str) -> None:
         """Nastaví timeframe grafům targets (jen těm, jejichž zdroj ho podporuje) a přenačte je."""
         changed = [pane for pane in targets if pane.set_timeframe(value)]
         # Neoblíbený timeframe zvolený z nabídky je v liště jen dočasně
         refresh_timeframes()
-
-        async def save_and_push_overview() -> None:
-            await save_layout()
-            # Tabulka scanneru závisí i na viditelnosti indikátoru na timeframu grafu
-            push_overview(changed)
-
         # Uložení rozložení souběžně s načtením grafů (načtení jde první)
-        await asyncio.gather(*(pane.reload_chart() for pane in changed if pane.key), save_and_push_overview())
+        await asyncio.gather(*(pane.reload_chart() for pane in changed if pane.key), save_and_push_overview(changed))
 
     async def set_chart_type(chart_type: str) -> None:
         # Typ grafu z lišty nebo nabídky (aktivní graf): graf, tlačítka v liště,
@@ -1942,7 +1966,7 @@ async def _build_index(
     USER_EVENTS = {
         "indicator", "drawing_settings", "tool_settings", "chart_settings",
         "symbol_search", "alert_request", "alert_action", "replay_pick", "replay_position_order",
-        "drawing_template",
+        "drawing_template", "overview_symbol",
     }
 
     async def process_chart_events() -> None:
@@ -2045,9 +2069,12 @@ async def _build_index(
         elif event_type == "symbol_search":
             # Psaní nad grafem otevře hledání symbolu s napsanými znaky
             await open_symbol_search(str(payload.get("text") or ""))
-        elif event_type == "scanner_rescan":
-            # Klik na odpočet pod tabulkou scanneru: přepočet hned
-            scanner.rescan_table(panes.index(pane))
+        elif event_type == "overview_symbol":
+            # Klik na ticker v tabulce scanneru; dvojklik už zobrazený graf znovu
+            # nenačítá. Načtení běží na pozadí, ať nezdrží další události (a klik na jiný ticker)
+            wanted = (str(payload.get("key") or ""), str(payload.get("timeframe") or ""))
+            if wanted != (pane.key, timeframe):
+                background_tasks.create(load_symbol(wanted[0], timeframe=wanted[1]))
         elif event_type == "alert_request":
             # Pravý klik: alert na ceně pod kurzorem, nebo na čáře kresby
             drawing_id = payload.get("drawingId")
