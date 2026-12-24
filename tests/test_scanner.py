@@ -11,6 +11,7 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from tests.test_logic import CacheTestCase, FakeProvider
+from tickview import i18n
 from tickview.indicators import registry
 from tickview.indicators.api import SCANNER_SYMBOLS, Context, Indicator, Param, Result, Signal, scanner_params
 from tickview.indicators.compute import compute_indicators, normalize_indicators
@@ -103,13 +104,16 @@ class LoaderTest(unittest.TestCase):
         files = {
             "good/indicator.py": """
                 from tickview.indicators.api import Indicator, Result
+                from .locales import EN
                 class Good(Indicator):
                     id = "test_good"
                     title = name = "Good"
+                    translations = EN
                     def compute(self, df, params, ctx):
                         return Result()
                 INDICATOR = Good()
             """,
+            "good/locales.py": 'EN = {"Zkušební text": "Test text"}',
             "broken/indicator.py": "this is not python",
             "oldapi/indicator.py": """
                 from tickview.indicators.api import Indicator
@@ -137,6 +141,7 @@ class LoaderTest(unittest.TestCase):
         for name in [name for name in sys.modules if name.startswith("tv_test_custom")]:
             del sys.modules[name]
         self._reset()
+        i18n.set_language(i18n.DEFAULT_LANGUAGE)
         self.tmp.cleanup()
 
     @staticmethod
@@ -144,6 +149,8 @@ class LoaderTest(unittest.TestCase):
         registry._registry.clear()
         registry._errors.clear()
         registry._loaded = False
+        # Překlady indikátorů patří k obsahu registru, další načtení je nastaví znovu
+        i18n.set_custom_translations({})
 
     def test_loader_isolates_errors(self) -> None:
         # Chyby vadných indikátorů jdou do logu (zachytíme je, ať nezaplevelí výstup testů)
@@ -155,6 +162,15 @@ class LoaderTest(unittest.TestCase):
         errors = registry.load_errors()
         self.assertEqual(set(errors), {"broken", "oldapi"})
         self.assertIn("verze", errors["oldapi"])
+
+    def test_loader_registers_translations(self) -> None:
+        # Katalog sestavený před načtením registru se o překlady indikátoru doplní
+        i18n.set_language("en")
+        self.assertEqual(i18n.tr("Zkušební text"), "Zkušební text")
+        with self.assertLogs("tickview.indicators.registry", level="ERROR"):
+            registry.all_indicators()
+        self.assertEqual(i18n.tr("Zkušební text"), "Test text")
+        self.assertIn(("custom/good", {"Zkušební text": "Test text"}), i18n.locale_modules())
 
 
 class FakeSignals(Indicator):

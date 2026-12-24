@@ -41,6 +41,7 @@ v TickView obecné Časové připomínky, nezávislé na indikátoru.
 ## Soubory
 
 - `indicator.py` – indikátor (třída `SvopexLevels`, proměnná `INDICATOR`)
-- `locales.py` – anglické překlady textů indikátoru (slovník `EN`)
+- `locales.py` – anglické překlady textů indikátoru (slovník `EN`, předává ho
+  atribut `translations`)
 - `tests/` – testy indikátoru, hlavně shoda s doslovným přepisem Pine
   (`levels_reference.py`)

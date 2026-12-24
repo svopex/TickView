@@ -6,8 +6,8 @@ description: Vytvoří nový vlastní indikátor TickView v tickview/indicators/
 # Nový vlastní indikátor TickView
 
 Vlastní indikátor je **zcela samostatný adresář** `tickview/indicators/custom/<id>/`:
-loader (`tickview/indicators/registry.py`) ho najde podle `indicator.py`, i18n
-načte jeho `locales.py` a `python -m unittest` najde jeho testy. Mimo tento
+loader (`tickview/indicators/registry.py`) ho najde podle `indicator.py`, převezme
+jeho překlady (`translations`) a `python -m unittest` najde jeho testy. Mimo tento
 adresář se při přidání indikátoru nic neupravuje (kromě changelogu a verze, viz
 krok 7) – díky tomu jde indikátor zkopírovat do jiné instalace TickView jako celek.
 
@@ -53,7 +53,8 @@ tickview/indicators/custom/<id>/
 ### 2. Nastuduj rozhraní a vzor
 
 - Přečti celé `tickview/indicators/api.py` – je to **jediný modul TickView,
-  který indikátor smí importovat** (navíc standardní knihovna, pandas, numpy).
+  který indikátor i jeho testy smí importovat** (navíc standardní knihovna,
+  pandas, numpy a relativně vlastní moduly adresáře indikátoru).
   Obsahuje `Indicator`, `Param`, `Context`, `Result`, `Line`, `Segment`,
   `Marker`, `Signal`, `Table`, `scanner_params`, `N_`, `tr`.
   Obsahuje také barvy (`PALETTE`, `UP_COLOR`, `DOWN_COLOR`, `with_alpha`),
@@ -94,17 +95,29 @@ tickview/indicators/custom/<id>/
   – s hodnotami `tr("Signál {name}").format(name=…)`, nikdy f-string.
 - Do `locales.py` dej slovník `EN` se **všemi** klíči indikátoru, i když stejný
   text už je přeložený jinde v TickView – indikátor má mít překlady u sebe.
+  Takový text přelož stejně jako aplikace (`tickview/locales/`, např.
+  „Perioda“ = „Period“), různé překlady téhož textu kontrola odmítne.
   Texty bez diakritiky a vlastní jména („Svopex Levels“, „UTC“) se neoznačují.
+- Slovník předej atributem třídy `translations = EN` (`from .locales import EN`
+  v `indicator.py`). Samotný soubor `locales.py` TickView nečte, bez atributu
+  zůstane indikátor v angličtině nepřeložený; chyba v `locales.py` zablokuje
+  načtení celého indikátoru.
 - Úplnost hlídá `tools/i18n_check.py` (i jako součást `python -m unittest`):
-  nepřeložené české texty, klíče chybějící ve vlastním `locales.py`, shodné
+  nepřeložené české texty, klíče chybějící ve vlastních `translations`, shodné
   zástupné symboly `{x}` a konflikty překladů.
 
 ### 5. Testy
 
 `tests/test_<id>.py` podle šablony testuje vlastní logiku indikátoru (výpočet,
-signály, krátká historie, `validate()`). Obecná pravidla pro všechny vlastní
-indikátory – načtení z registru, shoda id s adresářem, povinné soubory, limit
-README, importy jen z `api` – hlídá `tests/test_custom_indicators.py`.
+signály, krátká historie, `validate()`). Testy používají jen rozhraní `api` jako
+sám indikátor: svíčky jsou `DataFrame`, údaje o instrumentu `Context` (varianty
+přes `dataclasses.replace`) a volá se přímo `INDICATOR.compute(...)` – ne
+`compute`, `registry`, `i18n` ani `providers` z TickView.
+
+Napojení na aplikaci v testech indikátoru neopakuj. Pro všechny vlastní indikátory
+ho hlídá `tests/test_custom_indicators.py` (načtení z registru, shoda id s adresářem,
+povinné soubory, limit README, importy jen z `api` včetně `tests/`, výpočet pro
+graf bez chyby) a překlady `tools/i18n_check.py`.
 
 U převodu s netriviální logikou (smyčky, stav, formace) přidej doslovný
 přepis originálu do `tests/<id>_reference.py` a porovnej s ním výsledky

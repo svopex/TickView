@@ -21,6 +21,8 @@ from zoneinfo import ZoneInfo
 
 from tickview.indicators.api import N_, Context, Indicator, Param, Result, Segment, Signal, scanner_params
 
+from .locales import EN
+
 NAN = math.nan
 
 # Pine má limit počtu čar; zachováno kvůli shodě s TradingView (při velkém
@@ -131,6 +133,7 @@ class SvopexLevels(Indicator):
     description = N_("Trendové linky, šablony a double bottom/top u formací ONE / ENG / STAR (převod z Pine).")
     has_signals = True
     has_lines = True
+    translations = EN
     # V legendě jen název (parametrů je mnoho)
     title_params = ()
 

@@ -29,10 +29,19 @@ def pmax(a, b):
     return na if isna(a) or isna(b) else max(a, b)
 
 
-def reference(candles, p: dict, timeframe: str, kind: str, tick: float, step_ms: int):
-    """Vrátí (úsečky [(start, cena, konec, cena, barva)], signály {(index, směr): délka})."""
+def reference(candles, p: dict, ctx):
+    """Vrátí (úsečky [(start, cena, konec, cena, barva)], signály {(index, směr): délka}).
+
+    Parametry:
+        candles: svíčky vzestupně (DataFrame jako vstup Indicator.compute).
+        p: normalizované parametry.
+        ctx: údaje o instrumentu (Context).
+    """
     n = len(candles)
-    rev = list(reversed(candles))
+    # Řádky od nejnovější svíčky (index 0 = poslední jako v Pine)
+    rev = list(candles.itertuples(index=False))[::-1]
+
+    forex_h1 = ctx.timeframe == "1h" and ctx.kind == "forex"
 
     # Přístup k sériím jako v Pine: mimo historii na
     def series(attr):
@@ -42,28 +51,28 @@ def reference(candles, p: dict, timeframe: str, kind: str, tick: float, step_ms:
     zone = ZoneInfo(p["midnight_timezone"])
 
     def hour(i):
-        return datetime.fromtimestamp(rev[i].open_time / 1000, tz=zone).hour if 0 <= i < n else na
+        return datetime.fromtimestamp(rev[i].time, tz=zone).hour if 0 <= i < n else na
 
     def is_monday(i):
-        return datetime.fromtimestamp(rev[i].open_time / 1000, tz=zone).weekday() == 0
+        return datetime.fromtimestamp(rev[i].time, tz=zone).weekday() == 0
 
     length = p["bars_to_process"]
     gAcs = sum(high(i) - low(i) for i in range(length)) / length if n >= length else na
 
     def f_pulnoc(idx):
         res = False
-        if p["skip_midnight_candles"] and step_ms < 7_200_000:
+        if p["skip_midnight_candles"] and ctx.step_ms < 7_200_000:
             h = hour(idx)
             if not isna(h) and h == p["midnight_hour"] and not is_monday(idx):
                 res = True
         return res
 
     def f_minLen(acs):
-        return tick * p["min_candle_length"] * 10 if (timeframe == "1h" and kind == "forex") \
+        return ctx.tick * p["min_candle_length"] * 10 if forex_h1 \
             else acs * 3 / p["max_candle_length"] * p["min_candle_length"]
 
     def f_maxLen(acs):
-        return tick * p["max_candle_length"] * 10 if (timeframe == "1h" and kind == "forex") else acs * 3
+        return ctx.tick * p["max_candle_length"] * 10 if forex_h1 else acs * 3
 
     def f_prumer(idx, ls):
         hi = (high(idx) + low(idx)) / 2

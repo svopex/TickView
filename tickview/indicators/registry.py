@@ -2,17 +2,17 @@
 
 Vlastní indikátor má vlastní adresář custom/<název>/ se souborem
 indicator.py, který definuje INDICATOR (instanci třídy odvozené od
-Indicator). Překlady z locales.py načítá tickview.i18n, ostatní soubory
-adresáře (zdroj originálu v source/, poznámky, data) loader ignoruje. Chyba importu nebo
-nesouhlasná verze rozhraní jednoho indikátoru se zapíše do logu a nic
-dalšího neovlivní.
+Indicator). Překlady jeho textů (Indicator.translations) registr předá do
+tickview.i18n, ostatní soubory adresáře (zdroj originálu v source/, poznámky,
+data) loader ignoruje. Chyba importu nebo nesouhlasná verze rozhraní jednoho
+indikátoru se zapíše do logu a nic dalšího neovlivní.
 """
 
 import importlib
 import logging
 from typing import Optional
 
-from tickview.i18n import N_, tr
+from tickview.i18n import N_, set_custom_translations, tr
 from tickview.indicators.api import API_VERSION, CATEGORIES, Indicator
 from tickview.indicators.builtin import BUILTIN_INDICATORS
 from tickview.indicators.cot import COT_INDICATORS
@@ -64,7 +64,8 @@ def _check(indicator, origin: str) -> Optional[LoadError]:
 
 
 def _load_custom() -> None:
-    """Načte vlastní indikátory z podadresářů CUSTOM_DIR (abecedně)."""
+    """Načte vlastní indikátory z podadresářů CUSTOM_DIR (abecedně) a jejich překlady předá do i18n."""
+    translations: dict[str, dict[str, str]] = {}
     for directory in indicator_dirs(CUSTOM_DIR):
         origin = f"custom/{directory.name}"
         try:
@@ -79,6 +80,8 @@ def _load_custom() -> None:
             logger.error("Indikátor %s odmítnut: %s", origin, _format_error(error, translate=False))
             continue
         _registry[indicator.id] = indicator
+        translations[origin] = indicator.translations
+    set_custom_translations(translations)
 
 
 def _ensure_loaded() -> None:

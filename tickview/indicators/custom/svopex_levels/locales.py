@@ -1,7 +1,7 @@
 """Anglické překlady indikátoru Svopex Levels (český text => překlad).
 
-Slovník EN načítá tickview.i18n spolu se slovníky z tickview/locales; klíč musí
-přesně odpovídat českému textu v indicator.py včetně zástupných symbolů {jmeno}.
+Slovník EN předává indikátor TickView v atributu translations; klíč musí přesně
+odpovídat českému textu v indicator.py včetně zástupných symbolů {jmeno}.
 """
 
 EN = {

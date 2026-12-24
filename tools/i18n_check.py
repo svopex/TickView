@@ -3,7 +3,7 @@
 Hlásí:
 - české texty (s diakritikou) mimo tr()/N_() v Pythonu a mimo tvTr() v JS,
 - klíče tr()/N_()/tvTr() bez anglického překladu ve slovnících tickview/locales,
-- klíče vlastního indikátoru, které nejsou v jeho vlastním locales.py (indikátor
+- klíče vlastního indikátoru, které nejsou v jeho Indicator.translations (indikátor
   musí mít všechny své překlady u sebe, aby byl samostatný),
 - překlady, které nemají stejné zástupné symboly {jmeno} jako originál,
 - volání tr()/tvTr() s f-stringem nebo šablonou (klíč musí být pevný text).
@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT))
 
 from tickview.i18n import catalog, locale_modules  # noqa: E402
 from tickview.indicators.custom import indicator_dirs  # noqa: E402
+from tickview.indicators.registry import all_indicators, get_indicator, load_errors  # noqa: E402
 
 PACKAGE = ROOT / "tickview"
 # České znaky s diakritikou – podle nich se poznají nepřeložené texty
@@ -193,7 +194,7 @@ def custom_indicator(path: Path) -> str | None:
 
 
 def check_custom_translations(custom_keys: dict[str, set[str]]) -> list[str]:
-    """Klíče vlastních indikátorů, které nejsou v jejich vlastním locales.py.
+    """Klíče vlastních indikátorů, které nejsou v jejich vlastních překladech (Indicator.translations).
 
     Překlad nalezený jinde (tickview/locales, jiný indikátor) nestačí – indikátor
     by po přesunu bez nich zůstal nepřeložený.
@@ -201,12 +202,15 @@ def check_custom_translations(custom_keys: dict[str, set[str]]) -> list[str]:
     Parametry:
         custom_keys: adresář indikátoru => klíče překladu nalezené v jeho souborech.
     """
-    words_by_module = dict(locale_modules())
     problems = []
     for directory, keys in sorted(custom_keys.items()):
-        words = words_by_module.get(f"custom/{directory}", {})
-        for problem in check_translations(keys, words):
-            problems.append(f"custom/{directory}/locales.py: {problem}")
+        # Id indikátoru = název adresáře (hlídá tests/test_custom_indicators.py)
+        indicator = get_indicator(directory)
+        if indicator is None:
+            problems.append(load_errors().get(directory, f"custom/{directory}: indikátor není v registru"))
+            continue
+        for problem in check_translations(keys, indicator.translations):
+            problems.append(f"custom/{directory} (Indicator.translations): {problem}")
     return problems
 
 
@@ -224,6 +228,8 @@ def check_conflicts() -> list[str]:
 
 def run(paths: list[Path] | None = None) -> list[str]:
     """Spustí kontrolu zadaných souborů (bez zadání celého balíčku) a vrátí problémy."""
+    # Překlady vlastních indikátorů přidá do katalogu až načtení registru
+    all_indicators()
     targets = paths or [*python_files(), *js_files()]
     problems: list[str] = []
     keys: set[str] = set()

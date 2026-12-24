@@ -545,6 +545,9 @@ class Indicator:
             nabídne přepínač Lines.
         has_tables: indikátor vrací tabulky (Result.tables) – záložka Style
             nabídne přepínač Tables (u indikátoru se scannerem automaticky).
+        translations: anglické překlady textů vlastního indikátoru (český text
+            označený N_ nebo tr => překlad); TickView je převezme při načtení
+            indikátoru. Vestavěné indikátory je mají v tickview/locales.
         api_version: verze rozhraní, pro kterou je indikátor napsaný.
     """
 
@@ -559,6 +562,7 @@ class Indicator:
     has_signals: bool = False
     has_lines: bool = False
     has_tables: bool = False
+    translations: dict[str, str] = {}
     api_version: int = API_VERSION
 
     def validate(self, params: dict) -> None:

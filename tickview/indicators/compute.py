@@ -443,11 +443,8 @@ def _series_payload(line: Line, plot: dict, instance_color: str, times, labels_o
     }
 
 
-def sample_lines(indicator: Indicator, params: dict) -> list[Line]:
-    """Výstupy indikátoru pro záložku Style – výpočet nad umělými svíčkami.
-
-    Záložka Style potřebuje znát výstupy (názvy, barvy, druhy) i na timeframu,
-    kde se indikátor nepočítá; chyba výpočtu = žádné výstupy.
+def sample_candles(indicator: Indicator, params: dict) -> list[Candle]:
+    """Umělé 1h svíčky pro výpočet indikátoru bez dat ze zdroje (záložka Style, testy).
 
     Parametry:
         indicator: indikátor.
@@ -464,6 +461,20 @@ def sample_lines(indicator: Indicator, params: dict) -> list[Line]:
         high = max(open_price, price) * (1 + abs(rng.gauss(0, 0.003)))
         low = min(open_price, price) * (1 - abs(rng.gauss(0, 0.003)))
         candles.append(Candle(index * 3_600_000, open_price, high, low, price, rng.uniform(100, 1000)))
+    return candles
+
+
+def sample_lines(indicator: Indicator, params: dict) -> list[Line]:
+    """Výstupy indikátoru pro záložku Style – výpočet nad umělými svíčkami.
+
+    Záložka Style potřebuje znát výstupy (názvy, barvy, druhy) i na timeframu,
+    kde se indikátor nepočítá; chyba výpočtu = žádné výstupy.
+
+    Parametry:
+        indicator: indikátor.
+        params: parametry instance.
+    """
+    candles = sample_candles(indicator, params)
     try:
         return list(indicator.compute(candles_frame(candles), params, make_context("", "", "1h", candles)).lines)
     except Exception:

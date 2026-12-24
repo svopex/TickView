@@ -105,10 +105,11 @@ Přehled zdrojů: Settings → Přehled zdrojů dat; hledání nabízí jen při
 
 Každý indikátor má adresář `tickview/indicators/custom/<název>/` se souborem
 `indicator.py` (třída odvozená od `Indicator` z `tickview/indicators/api.py`
-a proměnná `INDICATOR`), překlady v `locales.py` (slovník `EN`), `README.md`
-a testy v `tests/` (s `__init__.py`; `python -m unittest` je najde). Je zcela
-samostatný: importuje jen `tickview.indicators.api` a pandas / numpy, dostane
-svíčky, parametry a `Context` a vrací `Result` – čáry, úsečky, značky, signály pro scanner
+a proměnná `INDICATOR`), překlady v `locales.py` (slovník `EN`, předává
+ho atribut `translations`), `README.md` a testy v `tests/` (s `__init__.py`;
+`python -m unittest` je najde). Je zcela samostatný: importuje jen
+`tickview.indicators.api` a pandas / numpy (i v testech), dostane svíčky, parametry
+a `Context` a vrací `Result` – čáry, úsečky, značky, signály pro scanner
 a alerty, tabulky, pozadí panelu a profily TPO. Externí data (COT) si vyžádá
 v `data_requirements`. Nový indikátor = nový adresář; chyba importu nebo jiná
 `API_VERSION` se ukáže v kategorii Vlastní a ostatní indikátory fungují dál.
