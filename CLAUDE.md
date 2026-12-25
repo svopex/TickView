@@ -11,7 +11,7 @@
   nepiš. Když se nová informace nevejde, zkrať nebo slouč jinou část.
 - Při větších změnách (např. nový zdroj dat) aktualizuj i web `index.html` a `en/index.html`.
 - Seznam změn `CHANGELOG.md` (česky) a `CHANGELOG.en.md` (anglicky, obsah 1:1)
-  zobrazuje aplikace v dialogu O aplikaci → Seznam změn. Každou změnu viditelnou
+  zobrazuje aplikace v dialogu O aplikaci → Historie změn. Každou změnu viditelnou
   pro uživatele zapiš stručně (jedna odrážka) do obou souborů pod aktuální verzi
   (`__version__` v `tickview/__init__.py`) ve stejném commitu.
 

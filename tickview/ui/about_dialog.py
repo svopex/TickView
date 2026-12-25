@@ -1,20 +1,16 @@
-"""Dialog O aplikaci: produkt a verze, dlaždice (seznam změn podle verzí z CHANGELOG.md,
-web projektu, zdrojový kód, hlášení chyb), sbalené technické údaje a patička s autorem."""
+"""Dialog O aplikaci: produkt a verze, tlačítka s odkazy, údaje o aplikaci a počítači
+(services/system_info.py), historie změn podle verzí (CHANGELOG.md) a kopírování údajů."""
 
+import asyncio
 import base64
-import os
-import platform
-import sys
-from functools import cache
-from importlib.metadata import PackageNotFoundError, version
-from pathlib import Path
-from typing import Callable
+from typing import Awaitable, Callable
 
 from nicegui import ui
 
 from tickview import __version__
-from tickview.config import DATA_DIR, PROJECT_ROOT
-from tickview.i18n import N_, get_language, tr
+from tickview.config import PROJECT_ROOT
+from tickview.i18n import get_language, tr
+from tickview.services.system_info import InfoRow, app_rows, computer_rows, is_mac
 from tickview.ui.templates import settings_header
 
 # Web projektu (GitHub Pages), zdrojový kód a hlášení chyb
@@ -34,58 +30,6 @@ CONTACT_EMAIL = base64.b64decode("dWUueGVwb3ZzQHdlaXZrY2l0").decode()[::-1]
 CHANGELOG_FILE = PROJECT_ROOT / "CHANGELOG.md"
 
 
-def package_version(name: str) -> str:
-    """Vrátí nainstalovanou verzi balíčku, nebo pomlčku, když balíček chybí.
-
-    Parametry:
-        name: název distribuce v pip (např. "nicegui").
-    """
-    try:
-        return version(name)
-    except PackageNotFoundError:
-        return "–"
-
-
-def short_path(path: str | Path) -> str:
-    """Vrátí cestu s domovskou složkou zkrácenou na ~ (jiná cesta zůstane celá).
-
-    Parametry:
-        path: absolutní cesta k souboru nebo složce.
-    """
-    try:
-        return f"~{os.sep}{Path(path).relative_to(Path.home())}"
-    except (ValueError, RuntimeError):
-        # Cesta mimo domovskou složku, nebo domovskou složku nejde zjistit
-        return str(path)
-
-
-def system_name() -> str:
-    """Vrátí název a verzi operačního systému, např. „macOS 15.1“ nebo „Windows 11“."""
-    if platform.system() == "Linux":
-        # platform.platform() by přidal i architekturu a verzi glibc
-        return f"Linux {platform.release()}"
-    return platform.platform(terse=True).replace("-", " ", 1)
-
-
-# Údaje se za běhu procesu nemění – zjistí se jen jednou, ne při každém
-# sestavení stránky (dotazy na metadata balíčků čtou disk)
-@cache
-def system_rows() -> list[tuple[str, str]]:
-    """Vrátí dvojice (popisek, hodnota) s údaji o systému a prostředí aplikace.
-
-    Popisky jsou označené N_ (funkce je cachovaná); přeloží je až dialog.
-    """
-    return [
-        (N_("Systém"), f"{system_name()} ({platform.machine() or '–'})"),
-        ("Python", platform.python_version()),
-        ("NiceGUI", package_version("nicegui")),
-        ("pandas", package_version("pandas")),
-        ("pandas-ta", package_version("pandas-ta")),
-        (N_("Interpret"), short_path(sys.executable)),
-        (N_("Složka dat"), short_path(DATA_DIR)),
-    ]
-
-
 def changelog_text(language: str) -> str:
     """Vrátí seznam změn v Markdownu od první verze (bez nadpisu a úvodu souboru).
 
@@ -97,7 +41,7 @@ def changelog_text(language: str) -> str:
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
-        return tr("Seznam změn se nepodařilo načíst.")
+        return tr("Historii změn se nepodařilo načíst.")
     # Nadpis souboru a úvodní věta jsou jen pro GitHub; dialog má vlastní titulek,
     # proto se zobrazí až od první sekce verze („## 0.1.0 …“)
     _, sep, versions = text.partition("\n## ")
@@ -105,9 +49,9 @@ def changelog_text(language: str) -> str:
 
 
 def build_changelog_dialog() -> ui.dialog:
-    """Vytvoří (zavřený) dialog se seznamem změn podle verzí; otevírá se z dialogu O aplikaci."""
+    """Vytvoří (zavřený) dialog s historií změn podle verzí; otevírá se z dialogu O aplikaci."""
     with ui.dialog() as dialog, ui.card().classes("tv-settings changelog-dialog"):
-        settings_header(dialog, tr("Seznam změn"))
+        settings_header(dialog, tr("Historie změn"))
         with ui.column().classes("changelog-content w-full"):
             ui.markdown(changelog_text(get_language())).classes("tv-markdown")
         with ui.row().classes("tv-settings-actions w-full"):
@@ -116,73 +60,121 @@ def build_changelog_dialog() -> ui.dialog:
     return dialog
 
 
-def tile_content(icon: str, title: str, note: str) -> None:
-    """Vykreslí obsah dlaždice: ikona, název a vysvětlení pod ním (už přeložené texty)."""
-    ui.icon(icon).classes("about-tile-icon")
-    with ui.element("div").classes("about-tile-text"):
-        ui.label(title).classes("about-tile-title")
-        ui.label(note).classes("about-note")
-
-
-def about_tile(icon: str, title: str, note: str, url: str = "", on_click: Callable[[], None] | None = None) -> None:
-    """Vykreslí klikací dlaždici dialogu (volá se v kontextu stránky).
+def badge(icon: str, color: str) -> None:
+    """Vykreslí bílou ikonu v barevném čtverečku.
 
     Parametry:
-        icon, title, note: obsah dlaždice (viz tile_content).
-        url: stránka, kterou dlaždice otevře v nové záložce.
-        on_click: akce dlaždice bez url.
+        icon: ikona Material Icons.
+        color: barva čtverečku (přípona CSS třídy about-badge-<color>).
     """
-    # Odkaz nebo tlačítko (ne div) – dlaždice pak funguje i z klávesnice
-    if url:
-        tile = ui.element("a").props(f'href="{url}" target="_blank" rel="noopener"')
-    else:
-        tile = ui.element("button").props("type=button").on("click", on_click)
-    with tile.classes("about-tile"):
-        tile_content(icon, title, note)
+    ui.icon(icon).classes(f"about-badge about-badge-{color}")
 
 
-def build_about_dialog() -> ui.dialog:
+def link_tile(icon: str, color: str, title: str, url: str) -> None:
+    """Vykreslí tlačítko s odkazem: ikona a pod ní název.
+
+    Parametry:
+        icon, color: ikona (viz badge).
+        title: název (už přeložený).
+        url: cíl odkazu; web se otevře v nové záložce, mailto: v poštovním klientovi
+            (nová záložka by zůstala prázdná).
+    """
+    target = "" if url.startswith("mailto:") else ' target="_blank" rel="noopener"'
+    with ui.element("a").props(f'href="{url}"{target}').classes("about-panel about-tile"):
+        badge(icon, color)
+        ui.label(title)
+
+
+def info_box(icon: str, color: str, title: str, rows: list[InfoRow]) -> None:
+    """Vykreslí box s údaji: nadpis s ikonou a řádky popisek – hodnota · doplněk.
+
+    Parametry:
+        icon, color: ikona nadpisu (viz badge).
+        title: nadpis (už přeložený).
+        rows: řádky údajů.
+    """
+    with ui.element("div").classes("about-panel about-box"):
+        with ui.element("div").classes("about-box-title"):
+            badge(icon, color)
+            ui.label(title)
+        with ui.element("div").classes("about-box-rows"):
+            for row in rows:
+                ui.label(row.label).classes("about-muted")
+                with ui.element("div").classes("about-value"):
+                    ui.label(row.value)
+                    if row.detail:
+                        ui.label(f" · {row.detail}").classes("about-muted")
+
+
+def info_text(boxes: list[tuple[str, list[InfoRow]]]) -> str:
+    """Údaje dialogu jako text ke zkopírování (např. do hlášení chyby).
+
+    Parametry:
+        boxes: dvojice (nadpis boxu, řádky údajů).
+    """
+    parts = [f"TickView {__version__}"]
+    parts += ["\n".join([title, *(row.text() for row in rows)]) for title, rows in boxes]
+    return "\n\n".join(parts)
+
+
+def build_about_dialog() -> Callable[[], Awaitable[None]]:
     """Vytvoří (zavřený) dialog O aplikaci v aktuálním kontextu stránky.
 
-    Vrací dialog; otevírá se klikem na název aplikace a ikonou (i) dole v pravé svislé liště.
+    Vrací obsluhu, která dialog naplní údaji a otevře – pro klik na název aplikace
+    a ikonu (i) dole v pravé svislé liště.
     """
-    # Seznam změn je samostatný dialog vedle (ne uvnitř) dialogu O aplikaci
+    # Historie změn je samostatný dialog vedle (ne uvnitř) dialogu O aplikaci
     changelog_dialog = build_changelog_dialog()
+
+    async def open_dialog() -> None:
+        # Údaje se zjišťují až při otevření a mimo smyčku událostí: poprvé spouští
+        # systémové příkazy, které nesmí zdržet načtení stránky (dál jdou z paměti)
+        app_info, computer_info = await asyncio.gather(asyncio.to_thread(app_rows), asyncio.to_thread(computer_rows))
+        app_title = tr("Aplikace")
+        computer_title = tr("Tento Mac") if is_mac() else tr("Tento počítač")
+        boxes.clear()
+        with boxes:
+            info_box("candlestick_chart", "blue", app_title, app_info)
+            info_box("monitor", "indigo", computer_title, computer_info)
+        copy_button.props["data-copy-text"] = info_text([(app_title, app_info), (computer_title, computer_info)])
+        dialog.open()
+
     with ui.dialog() as dialog, ui.card().classes("about-dialog"):
-        ui.button(icon="close", color=None, on_click=dialog.close).props(
-            f'flat dense round aria-label="{tr("Zavřít")}"'
-        ).classes("about-close")
+        ui.label(tr("O aplikaci TickView")).classes("about-titlebar")
 
-        # Produkt: logo, název, verze a krátký popis
-        with ui.element("div").classes("about-hero"):
-            ui.icon("candlestick_chart").classes("about-logo")
-            ui.label("TickView").classes("about-name")
-            ui.label(tr("Verze {version}").format(version=__version__)).classes("about-version")
-            # Pevná mezera (\u00a0) drží pomlčku na konci řádku
-            ui.label(
-                tr("Burzovní a krypto grafy ve stylu TradingView\u00a0– pouze pro čtení, bez obchodování.")
-            ).classes("about-description")
+        with ui.element("div").classes("about-body"):
+            # Produkt: logo, název, verze, krátký popis a licence
+            with ui.element("div").classes("about-product"):
+                ui.icon("candlestick_chart").classes("about-logo")
+                with ui.element("div"):
+                    ui.label("TickView").classes("about-name")
+                    ui.label(tr("Verze {version}").format(version=__version__)).classes("about-version")
+                    ui.label(
+                        tr("Burzovní a krypto grafy ve stylu TradingView – pouze pro čtení, bez obchodování.")
+                    ).classes("about-muted")
+                    with ui.element("div").classes("about-muted about-value"):
+                        ui.label("© 2026 Svopex · ")
+                        ui.link("Apache License 2.0", LICENSE_URL, new_tab=True).classes("about-license")
 
-        with ui.element("div").classes("about-tiles"):
-            about_tile("auto_awesome", tr("Seznam změn"), tr("Co přinesly nové verze"), on_click=changelog_dialog.open)
-            about_tile("language", tr("Web projektu"), tr("Představení a instalace"), WEB_URL)
-            about_tile("code", tr("Zdrojový kód"), "GitHub", GITHUB_URL)
-            about_tile("bug_report", tr("Nahlásit chybu"), "GitHub Issues", ISSUES_URL)
-            # Prostředí, ve kterém aplikace běží: potřeba je jen při hlášení chyb, proto je sbalené
-            summary = f"{system_name()} · Python {platform.python_version()}"
-            with ui.expansion(tr("Technické údaje")).classes("about-system") as system_details:
-                with system_details.add_slot("header"):
-                    tile_content("memory", tr("Technické údaje"), summary)
-                for label, value in system_rows():
-                    with ui.element("div").classes("about-system-row"):
-                        ui.label(tr(label)).classes("about-note")
-                        ui.label(value).classes("about-system-value")
+            with ui.element("div").classes("about-tiles"):
+                link_tile("language", "blue", tr("Web aplikace"), WEB_URL)
+                link_tile("code", "gray", tr("Zdrojový kód"), GITHUB_URL)
+                link_tile("bug_report", "red", tr("Nahlásit chybu"), ISSUES_URL)
+                link_tile("person", "purple", tr("Web autora"), AUTHOR_URL)
+                link_tile("mail", "green", tr("Napsat e-mail"), f"mailto:{CONTACT_EMAIL}")
 
-        # Patička: autor, kontakt a licence
-        with ui.element("div").classes("about-footer"):
-            ui.label("© 2026 Svopex").classes("about-copyright")
-            ui.link("svopex.eu", AUTHOR_URL, new_tab=True)
-            # mailto: otevře poštovního klienta, nová záložka by zůstala prázdná
-            ui.link(tr("Poslat e-mail"), f"mailto:{CONTACT_EMAIL}")
-            ui.link("Apache License 2.0", LICENSE_URL, new_tab=True)
-    return dialog
+            # Boxy s údaji naplní open_dialog
+            boxes = ui.element("div").classes("about-boxes")
+
+        with ui.element("div").classes("about-actions"):
+            ui.button(tr("Historie změn"), color=None, on_click=changelog_dialog.open).props(
+                "unelevated no-caps"
+            ).classes("about-btn-secondary")
+            # Text (data-copy-text) kopíruje static/copy_text.js přímo v prohlížeči
+            copy_button = ui.button(tr("Kopírovat informace"), color=None).props("unelevated no-caps").classes(
+                "about-btn-secondary"
+            )
+            ui.button("OK", color=None, on_click=dialog.close).props("unelevated no-caps autofocus").classes(
+                "about-btn-ok"
+            )
+    return open_dialog

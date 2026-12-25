@@ -2,6 +2,11 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.16.3
+
+- The About dialog is a clearer window: links as buttons with coloured icons, application and computer
+  details in two boxes, Changelog and Copy information at the bottom (handy for bug reports).
+
 ## 0.16.2
 
 - The About dialog has a new look: logo and version at the top, tiles below (changelog, website, source

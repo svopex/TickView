@@ -30,6 +30,9 @@ EN = {
         "Image clipboard is not available (requires https or localhost)"
     ),
     "Obrázek grafu zkopírován do schránky": "Chart image copied to clipboard",
+    # Kopírování textu (static/copy_text.js)
+    "Zkopírováno do schránky": "Copied to clipboard",
+    "Zkopírování do schránky se nepodařilo": "Could not copy to clipboard",
     # Lišta nástrojů kreslení a oblíbené
     "Odebrat z oblíbených": "Remove from favorites",
     "Přidat do oblíbených": "Add to favorites",

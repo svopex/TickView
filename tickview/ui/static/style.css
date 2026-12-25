@@ -3610,200 +3610,204 @@
   opacity: 1;
 }
 
-/* Barvy dialogu: linky a plochy dlaždic společné, tlumený text a modrá podle motivu */
+/* Okno jako „O aplikaci“ v macOS: titulek, obsah a tlačítka oddělené linkou */
 .about-dialog {
-  --about-muted: #667085;
+  --about-muted: #6e6e73;
   --about-line: rgba(128, 128, 128, 0.25);
-  --about-surface: rgba(128, 128, 128, 0.06);
-  --about-hover: rgba(41, 98, 255, 0.08);
-  --about-accent: #2962ff;
-  width: 480px;
+  --about-surface: rgba(128, 128, 128, 0.07);
+  --about-hover: rgba(128, 128, 128, 0.16);
+  width: 700px;
   max-width: 95vw;
   align-items: stretch;
   padding: 0;
   gap: 0;
-  border-radius: 16px;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 .body--dark .about-dialog {
-  --about-muted: #98a2b3;
-  --about-hover: rgba(110, 155, 255, 0.14);
-  --about-accent: #7ea6ff;
+  --about-muted: #98989d;
 }
 
-.about-close {
-  position: absolute;
-  top: 12px;
-  right: 12px;
+.about-muted {
   color: var(--about-muted);
 }
 
-/* Úvod: logo, název, verze a popis na střed, nahoře jemný modrý přechod */
-.about-hero {
+.about-titlebar {
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--about-line);
+  background: var(--about-surface);
+  font-weight: 600;
+  color: var(--about-muted);
+}
+
+.about-body {
   display: flex;
   flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+}
+
+/* Produkt: logo vlevo, vedle název, verze, popis a licence */
+.about-product {
+  display: flex;
   align-items: center;
-  padding: 32px 32px 24px;
-  text-align: center;
-  background: linear-gradient(180deg, rgba(41, 98, 255, 0.14), transparent);
+  gap: 24px;
+  padding: 0 8px 8px;
 }
 
 .about-logo {
   width: 72px;
   height: 72px;
-  border-radius: 20px;
+  border-radius: 17px;
   background: linear-gradient(135deg, #4f83ff, #1e4fe0);
-  box-shadow: 0 8px 24px rgba(41, 98, 255, 0.35);
-  font-size: 42px;
+  font-size: 44px;
   color: #ffffff;
 }
 
 .about-name {
-  margin-top: 16px;
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 700;
   line-height: 1.2;
 }
 
 .about-version {
-  margin-top: 8px;
-  padding: 2px 10px;
-  border-radius: 999px;
-  background: var(--about-hover);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--about-accent);
-}
-
-.about-description {
-  max-width: 340px;
-  margin-top: 12px;
+  margin-bottom: 4px;
   font-size: 14px;
-  line-height: 1.5;
-  text-wrap: balance;
-  color: var(--about-muted);
+  font-weight: 500;
 }
 
-/* Dlaždice odkazů ve dvou sloupcích, na úzkém displeji pod sebou */
+.about-license {
+  color: inherit;
+}
+
+/* Tlačítka s odkazy a boxy s údaji mají stejný rámeček */
+.about-panel {
+  border: 1px solid var(--about-line);
+  border-radius: 10px;
+  background: var(--about-surface);
+}
+
 .about-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
   gap: 10px;
-  padding: 0 24px;
-}
-
-.about-tile,
-.about-system {
-  border: 1px solid var(--about-line);
-  border-radius: 12px;
-  background: var(--about-surface);
 }
 
 .about-tile {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
-  padding: 12px;
-  text-align: left;
+  gap: 8px;
+  padding: 12px 8px;
+  text-align: center;
   text-decoration: none;
+  font-weight: 500;
   color: inherit;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background 0.15s;
 }
 
 .about-tile:hover,
 .about-tile:focus-visible {
-  border-color: var(--about-accent);
   background: var(--about-hover);
 }
 
-.about-tile-icon {
-  font-size: 22px;
-  color: var(--about-accent);
+/* Bílá ikona v barevném čtverečku */
+.about-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  font-size: 18px;
+  color: #ffffff;
 }
 
-.about-tile-text {
-  flex: 1;
-  min-width: 0;
+.about-badge-blue {
+  background: #0a7aff;
 }
 
-.about-tile-title {
+.about-badge-gray {
+  background: #8e8e93;
+}
+
+.about-badge-red {
+  background: #ff3b30;
+}
+
+.about-badge-purple {
+  background: #bf4fe0;
+}
+
+.about-badge-green {
+  background: #2fb84f;
+}
+
+.about-badge-indigo {
+  background: #5e5ce6;
+}
+
+/* Boxy s údaji vedle sebe, v úzkém okně pod sebou */
+.about-boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+  gap: 10px;
+}
+
+.about-box {
+  padding: 10px 14px 14px;
+}
+
+.about-box-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
   font-size: 14px;
   font-weight: 600;
-  line-height: 1.35;
 }
 
-.about-note {
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--about-muted);
+.about-box-rows {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 3px 16px;
 }
 
-/* Technické údaje: sbalená dlaždice přes celou šířku mřížky */
-.about-system {
-  grid-column: 1 / -1;
-  overflow: hidden;
-}
-
-.about-system .q-item {
-  align-items: center;
-  gap: 12px;
-  padding: 12px;
-}
-
-/* Šipka rozbalení na pravém okraji (Quasar jí bez vlastní sekce popisku dává odsazení vpravo) */
-.about-system .q-item__section--side {
-  padding: 0;
-}
-
-.about-system .nicegui-expansion-content {
-  gap: 0;
-  padding: 0 12px 8px;
-}
-
-.about-system-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  width: 100%;
-  padding: 6px 0;
-  border-top: 1px solid var(--about-line);
-}
-
-.about-system-row .about-note {
-  white-space: nowrap;
-}
-
-.about-system-value {
-  font-size: 12px;
-  text-align: right;
+/* Hodnota a tlumený doplněk v jednom textu (dá se označit a zkopírovat) */
+.about-value {
   overflow-wrap: anywhere;
   user-select: text;
 }
 
-/* Patička: autor vlevo, odkazy vpravo */
-.about-footer {
+.about-value > div {
+  display: inline;
+}
+
+/* Tlačítka dole: vlevo historie změn a kopírování, vpravo OK */
+.about-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 16px;
-  padding: 20px 24px;
-  font-size: 12px;
-  color: var(--about-muted);
+  gap: 10px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--about-line);
 }
 
-.about-copyright {
-  margin-right: auto;
+.about-btn-secondary,
+.about-btn-ok {
+  min-height: 30px;
+  padding: 0 18px;
+  border-radius: 7px;
+  font-size: 13px;
 }
 
-.about-footer a {
-  color: inherit;
-  text-decoration: none;
+.about-btn-secondary {
+  background: var(--about-hover);
 }
 
-.about-footer a:hover {
-  color: var(--about-accent);
-  text-decoration: underline;
+.about-btn-ok {
+  min-width: 110px;
+  margin-left: auto;
+  background: #0a7aff;
+  color: #ffffff;
 }
 
 /* ---------- Uvítací dialog při prvním spuštění (přehled zdrojů dat) ---------- */
@@ -3924,7 +3928,7 @@
   text-decoration: underline;
 }
 
-/* Popup Seznam změn (obsah se posouvá jako záložky IBKR) */
+/* Popup Historie změn (obsah se posouvá jako záložky IBKR) */
 .changelog-dialog {
   width: 640px;
 }

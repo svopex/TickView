@@ -1,6 +1,11 @@
 # Seznam změn
 
-Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
+Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Historie změn.
+
+## 0.16.3
+
+- Dialog O aplikaci je přehlednější okno: odkazy jako tlačítka s barevnými ikonami, údaje o aplikaci
+  a počítači ve dvou boxech, dole Historie změn a Kopírovat informace (hodí se do hlášení chyby).
 
 ## 0.16.2
 

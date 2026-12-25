@@ -238,6 +238,7 @@ STATIC_SCRIPTS = (
     "watchlist_flags.js",
     "lightweight_chart.js",
     "chart_snapshot.js",
+    "copy_text.js",
 )
 
 
@@ -4272,13 +4273,13 @@ async def _build_index(
     # Dialog časových připomínek (nabídka ⋯ v panelu Alerty)
     reminders_dialog = RemindersDialog(reminders)
     # Dialog O aplikaci (klik na název vlevo nahoře a ikona dole v pravé liště)
-    about_dialog = build_about_dialog()
+    open_about = build_about_dialog()
     about_tooltip = tr("O aplikaci TickView")
 
     with ui.column().classes("page-root w-full") as page_root:
         with ui.row().classes("topbar w-full"):
             # Logo (stejná ikona jako v dialogu O aplikaci) a název; klik otevře O aplikaci
-            with ui.row().classes("brand").on("click", about_dialog.open).tooltip(about_tooltip):
+            with ui.row().classes("brand").on("click", open_about).tooltip(about_tooltip):
                 ui.icon("candlestick_chart").classes("brand-logo")
                 ui.label("TickView")
             # Pilulka s aktuálním symbolem (jako v TradingView): klik otevře hledání
@@ -4654,7 +4655,7 @@ async def _build_index(
                     right_buttons[panel] = bar_button
                 # Dole v liště: O aplikaci (produkt, autor, systém, odkaz na web)
                 ui.space()
-                with ui.button(color=None, on_click=about_dialog.open).props("flat dense").classes(
+                with ui.button(color=None, on_click=open_about).props("flat dense").classes(
                     "right-bar-btn about-btn"
                 ).tooltip(about_tooltip):
                     ui.icon("info_outline")
