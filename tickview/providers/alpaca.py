@@ -28,6 +28,7 @@ from tickview.providers.base import (
     RateLimiter,
     StreamItem,
     SymbolInfo,
+    pair_closes,
     poll_latest_candles,
     poll_seconds_for,
     utc_now_ms,
@@ -39,12 +40,14 @@ DATA_BASE_URL = "https://data.alpaca.markets"
 WS_BASE_URL = "wss://stream.data.alpaca.markets/v2/iex"
 # Seznam instrumentů se mění zřídka – v paměti na 24 h
 ASSETS_TTL_S = 24 * 3600
-# Stránkování historie (limit Alpaca na stránku)
-BARS_PAGE_LIMIT = 1000
+# Stránkování historie (nejvíc, co Alpaca na stránku dovolí)
+BARS_PAGE_LIMIT = 10_000
 # Horní mez čekání mezi pokusy o znovupřipojení websocketu
 WS_MAX_BACKOFF_S = 30.0
 # Bezplatný účet smí SIP jen s koncem dotazu aspoň 15 min starým (s rezervou)
 SIP_DELAY_MS = 16 * 60_000
+# Začátek historie Alpaca (1. 1. 2016) – denní závěry pro úpravu o dividendy
+HISTORY_START_MS = 1_451_606_400_000
 # Stav přístupu k historii SIP: zatím nezjištěno / celý (předplatné) /
 # se zpožděním 15 min (bezplatný účet Basic)
 SIP_UNKNOWN, SIP_FULL, SIP_DELAYED = "unknown", "full", "delayed"
@@ -202,6 +205,20 @@ class AlpacaProvider(DataProvider):
         """Bary Alpaca obsahují i pre-market a after-hours; RTH 9:30–16:00 New York."""
         return US_EQUITY_SESSION
 
+    def has_dividends(self, symbol: str) -> bool:
+        """Alpaca poskytuje jen americké akcie a ETF."""
+        return True
+
+    async def dividend_closes(self, symbol: str) -> list[tuple[str, float, float]]:
+        """Denní svíčky ze SIP bez úprav a upravené jen o dividendy (splity zůstávají v obou)."""
+        # Bezplatný účet nesmí do posledních 15 minut SIP – pro ex-data nejsou potřeba
+        end_ms = utc_now_ms() - SIP_DELAY_MS
+        raw, adjusted = await asyncio.gather(*(
+            self._fetch_bars(symbol, "1D", HISTORY_START_MS, end_ms, "sip", adjustment)
+            for adjustment in ("raw", "dividend")
+        ))
+        return pair_closes(raw, adjusted)
+
     async def describe(self, symbol: str) -> dict:
         """Název firmy a burza ze seznamu instrumentů Alpaca."""
         await self._ensure_assets()
@@ -309,7 +326,7 @@ class AlpacaProvider(DataProvider):
         return poll_latest_candles(fetch_latest, poll_seconds_for(timeframe))
 
     async def _fetch_bars(
-        self, symbol: str, timeframe: str, start_ms: int, end_ms: int, feed: str
+        self, symbol: str, timeframe: str, start_ms: int, end_ms: int, feed: str, adjustment: str = "raw"
     ) -> list[Candle]:
         """Stáhne svíčky intervalu z jednoho feedu po stránkách.
 
@@ -317,6 +334,8 @@ class AlpacaProvider(DataProvider):
             symbol, timeframe: instrument a timeframe (kanonický název).
             start_ms, end_ms: interval otevření svíček (UTC ms, včetně).
             feed: "sip" (všechny burzy) nebo "iex" (jen burza IEX).
+            adjustment: "raw" = neadjustované ceny (bez úprav o splity a
+                dividendy), "dividend" = upravené jen o dividendy.
 
         Vyhazuje SipNotPermitted, když účet nesmí SIP z tohoto intervalu.
         """
@@ -329,8 +348,7 @@ class AlpacaProvider(DataProvider):
                 "start": self._iso(start_ms),
                 "end": self._iso(end_ms),
                 "limit": BARS_PAGE_LIMIT,
-                # Neadjustované ceny (bez úprav o splity a dividendy)
-                "adjustment": "raw",
+                "adjustment": adjustment,
                 # Bez výslovného feedu vrací bezplatný účet jen IEX
                 "feed": feed,
             }

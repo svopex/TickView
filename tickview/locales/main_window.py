@@ -36,6 +36,16 @@ EN = {
     "Rozložení „{name}“ přepsáno.": "Layout “{name}” overwritten.",
     "Místní čas": "Local time",
     "Časové pásmo grafu": "Chart time zone",
+    "Obchodní seance grafu": "Chart trading session",
+    "Použít na všechny grafy": "Apply to all charts",
+    "Úprava cen grafu o dividendy": "Dividend adjustment of chart prices",
+    "Ceny před každým ex-datem jsou snížené o vyplacené dividendy, takže nevypadají jako propad.": (
+        "Prices before each ex-dividend date are lowered to offset payouts, so they don't appear as price drops."
+    ),
+    "Ceny bez úprav, výplata se v den ex-data ukáže jako propad.": (
+        "Prices are unadjusted, so payouts appear as drops on ex-dividend dates."
+    ),
+    "Zvětšit graf přes celé rozložení ({shortcut})": "Maximize chart ({shortcut})",
     "Nastavení": "Settings",
     "Snímek grafu": "Take a snapshot",
     "Nastavení beze změny.": "Settings unchanged.",

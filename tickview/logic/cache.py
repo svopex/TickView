@@ -132,7 +132,8 @@ CREATE TABLE IF NOT EXISTS alert_log (
 -- příkazy uživatele s časem zadání (JSON; stav účtu se z nich přepočítá),
 -- poznámky a štítky obchodů (JSON), souhrn pro seznam sessions (JSON) a
 -- indikátory grafů v session podle pořadí grafu v rozložení (JSON) – oddělené
--- od živých grafů i od ostatních sessions
+-- od živých grafů i od ostatních sessions; trading_session = obchodní seance
+-- rth / eth, se kterou se replay počítá
 CREATE TABLE IF NOT EXISTS replay_sessions (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     name        TEXT    NOT NULL,
@@ -146,6 +147,7 @@ CREATE TABLE IF NOT EXISTS replay_sessions (
     annotations TEXT    NOT NULL DEFAULT '{}',
     summary     TEXT    NOT NULL DEFAULT '{}',
     indicators  TEXT    NOT NULL DEFAULT '{}',
+    trading_session TEXT NOT NULL DEFAULT 'rth',
     created_at  INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL
 );
@@ -154,6 +156,15 @@ CREATE TABLE IF NOT EXISTS cot_reports (
     market     TEXT    PRIMARY KEY,
     fetched_at INTEGER NOT NULL,
     rows       TEXT    NOT NULL
+);
+-- Úprava cen o dividendy (ADJ): kroky [[ex-datum, faktor cen před ním], …] (JSON)
+-- a čas posledního stažení (ms UTC); svíčky v klines zůstávají ve skutečných cenách
+CREATE TABLE IF NOT EXISTS dividend_steps (
+    source     TEXT    NOT NULL,
+    symbol     TEXT    NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    steps      TEXT    NOT NULL,
+    PRIMARY KEY (source, symbol)
 );
 """
 
@@ -262,6 +273,17 @@ class KlineCache:
         try:
             self._conn.execute("ALTER TABLE alert_log ADD COLUMN seen INTEGER NOT NULL DEFAULT 0")
             self._conn.execute("UPDATE alert_log SET seen = 1")
+        except sqlite3.OperationalError:
+            # Sloupec už existuje
+            pass
+        # Obchodní seance replaye bývala společným nastavením stránky (session):
+        # dosavadní replaye se počítaly s ním, tak si ho převezmou
+        try:
+            self._conn.execute("ALTER TABLE replay_sessions ADD COLUMN trading_session TEXT NOT NULL DEFAULT 'rth'")
+            self._conn.execute(
+                "UPDATE replay_sessions SET trading_session = 'eth' "
+                "WHERE EXISTS (SELECT 1 FROM settings WHERE key = 'session' AND value = 'eth')"
+            )
         except sqlite3.OperationalError:
             # Sloupec už existuje
             pass
@@ -741,6 +763,29 @@ class KlineCache:
 
         await self._run(save)
 
+    # ---------- úprava cen o dividendy ----------
+
+    async def load_dividend_steps(self, source: str, symbol: str) -> Optional[tuple[int, list[tuple[str, float]]]]:
+        """Uložené kroky úpravy o dividendy: (čas stažení v ms, [(ex-datum, faktor)]), nebo None."""
+        row = await self._run(
+            lambda: self._conn.execute(
+                "SELECT fetched_at, steps FROM dividend_steps WHERE source = ? AND symbol = ?", (source, symbol)
+            ).fetchone()
+        )
+        if row is None:
+            return None
+        return int(row[0]), [(str(day), float(factor)) for day, factor in json.loads(row[1])]
+
+    async def save_dividend_steps(
+        self, source: str, symbol: str, fetched_at: int, steps: list[tuple[str, float]]
+    ) -> None:
+        """Uloží kroky úpravy o dividendy (nahradí předchozí) a čas stažení."""
+        await self._run(
+            self._execute_sync,
+            "INSERT OR REPLACE INTO dividend_steps (source, symbol, fetched_at, steps) VALUES (?, ?, ?, ?)",
+            (source, symbol, fetched_at, json.dumps(steps)),
+        )
+
     # ---------- watchlisty (pojmenované seznamy symbolů) ----------
 
     async def _run(self, func, *args):
@@ -1143,7 +1188,7 @@ class KlineCache:
     # Sloupce tabulky replay_sessions v pořadí, v jakém je čte _replay_from_row
     _REPLAY_COLUMNS = (
         "id, name, source, symbol, base_tf, start_ms, cursor_ms, settings, commands, annotations, summary, "
-        "created_at, updated_at, indicators"
+        "created_at, updated_at, indicators, trading_session"
     )
 
     @staticmethod
@@ -1172,6 +1217,7 @@ class KlineCache:
             "created_at": row[11],
             "updated_at": row[12],
             "indicators": parse(row[13], {}),
+            "trading_session": row[14],
         }
 
     async def replay_sessions(self) -> list[dict]:
@@ -1193,16 +1239,21 @@ class KlineCache:
         return self._replay_from_row(row) if row else None
 
     async def create_replay_session(
-        self, name: str, source: str, symbol: str, base_tf: str, start_ms: int, settings: dict
+        self, name: str, source: str, symbol: str, base_tf: str, start_ms: int, settings: dict,
+        trading_session: str = "rth",
     ) -> int:
-        """Založí session replaye s kurzorem na začátku; vrátí její id."""
+        """Založí session replaye s kurzorem na začátku; vrátí její id.
+
+        trading_session = obchodní seance ("rth" / "eth"), se kterou se replay počítá.
+        """
         now_ms = utc_now_ms()
 
         def create_sync() -> int:
             cur = self._conn.execute(
                 "INSERT INTO replay_sessions (name, source, symbol, base_tf, start_ms, cursor_ms, settings, "
-                "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (name, source, symbol, base_tf, start_ms, start_ms, json.dumps(settings), now_ms, now_ms),
+                "trading_session, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (name, source, symbol, base_tf, start_ms, start_ms, json.dumps(settings), trading_session,
+                 now_ms, now_ms),
             )
             self._conn.commit()
             return int(cur.lastrowid)

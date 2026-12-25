@@ -30,6 +30,7 @@ from tickview.providers.base import (
     StreamStatus,
     SymbolInfo,
     clip_spikes,
+    pair_closes,
     poll_seconds_for,
     utc_now_ms,
 )
@@ -55,6 +56,10 @@ DEFAULT_CLIENT_ID = 30
 RECONNECT_COOLDOWN_S = 60.0
 # Kolik dalších clientId se zkusí, když je nastavený obsazený jiným klientem
 CLIENT_ID_ATTEMPTS = 5
+# Délka denní historie pro úpravu cen o dividendy (víc let najednou TWS nedá)
+DIVIDEND_HISTORY = "30 Y"
+# Čekání na ni (sekundy): dotazy více grafů najednou TWS vyřizuje postupně
+DIVIDEND_TIMEOUT_S = 80.0
 # Jak často se obnovují ceny watchlistu (throttle kvůli TWS pacing)
 TICKER_TTL_S = 30.0
 
@@ -702,9 +707,33 @@ class IbkrProvider(DataProvider):
         candles.sort(key=lambda c: c.open_time)
         return candles
 
+    def has_dividends(self, symbol: str) -> bool:
+        """Akcie a ETF; forex, kovy, CFD a futures dividendy nemají."""
+        return self.symbol_kind(symbol) == "stock"
+
+    async def dividend_closes(self, symbol: str) -> list[tuple[str, float, float]]:
+        """Denní závěry TRADES a ADJUSTED_LAST (obě řady jsou upravené o splity).
+
+        ADJUSTED_LAST umí TWS jen s koncem v současnosti, historie grafu se
+        ale stahuje po úsecích – proto se z ní berou jen závěry pro faktory.
+        """
+        ib = await self._ensure_connected()
+        contract = await self._qualified(ib, symbol)
+        responses = await asyncio.gather(*(
+            self._request_bars(
+                ib, contract, symbol, "1D", "", DIVIDEND_HISTORY, what_to_show=what, timeout=DIVIDEND_TIMEOUT_S
+            )
+            for what in ("TRADES", "ADJUSTED_LAST")
+        ))
+        traded, adjusted = ([c for bar in bars if (c := self._bar_to_candle(bar))] for bars in responses)
+        if traded and not adjusted:
+            # Vypršení nebo odmítnutí dotazu vrací ib_async jako prázdný seznam
+            raise RuntimeError(tr("TWS nevrátila ceny {symbol} upravené o dividendy.").format(symbol=symbol))
+        return pair_closes(traded, adjusted)
+
     async def _request_bars(
         self, ib: IB, contract: Contract, symbol: str, timeframe: str,
-        end, duration: str, keep_up_to_date: bool = False,
+        end, duration: str, keep_up_to_date: bool = False, what_to_show: Optional[str] = None, timeout: float = 20,
     ):
         """Požadavek na bary TWS se společnými parametry (vč. mimo hlavní hodiny).
 
@@ -714,6 +743,8 @@ class IbkrProvider(DataProvider):
             end: konec intervalu (datetime), "" = současnost (nutné pro keepUpToDate).
             duration: délka intervalu ve formátu TWS ("3600 S", "5 D"…).
             keep_up_to_date: True = průběžně aktualizovaný odběr poslední svíčky.
+            what_to_show: druh dat TWS; None = podle instrumentu (_what_to_show).
+            timeout: nejdelší čekání na odpověď (sekundy); po něm je výsledek prázdný.
         """
         await self._limiter.acquire()
         # Kratší timeout: při chybě validace TWS (např. neplatná duration) totiž
@@ -723,11 +754,11 @@ class IbkrProvider(DataProvider):
             endDateTime=end,
             durationStr=duration,
             barSizeSetting=self.timeframes[timeframe],
-            whatToShow=self._what_to_show(symbol),
+            whatToShow=what_to_show or self._what_to_show(symbol),
             useRTH=False,
             formatDate=2,
             keepUpToDate=keep_up_to_date,
-            timeout=20,
+            timeout=timeout,
         )
 
     @staticmethod

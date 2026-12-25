@@ -11,11 +11,15 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from tickview.providers.base import TIMEFRAME_MS, Candle
+from tickview.providers.base import TIMEFRAME_MS, Candle, DataProvider
 
 # Hodnoty nastavení seance
 SESSION_RTH = "rth"
 SESSION_ETH = "eth"
+SESSIONS = (SESSION_RTH, SESSION_ETH)
+# Časové pásmo grafu bez vlastní volby ("local" = pásmo prohlížeče, dál
+# "exchange" = pásmo burzy, "UTC" nebo IANA název)
+DEFAULT_TIMEZONE = "local"
 # Čas ve tvaru HH:MM (hodiny 0–23, minuty 00–59), volitelně s vteřinami (pole type=time)
 _HHMM = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$")
 
@@ -106,6 +110,9 @@ TIMEZONE_CITIES = [
     ("Pacific/Chatham", "Chatham Islands"),
 ]
 
+# Všechny volby časového pásma grafu
+_TIMEZONES = {DEFAULT_TIMEZONE, "exchange", "UTC", *(tz_name for tz_name, _city in TIMEZONE_CITIES)}
+
 
 def parse_hhmm(text) -> Optional[int]:
     """Čas "HH:MM" na minuty od půlnoci; neplatný tvar = None."""
@@ -124,6 +131,11 @@ def utc_offset_label(tz_name: str, now: Optional[datetime] = None) -> str:
     """
     moment = now or datetime.now(timezone.utc)
     return _format_offset(moment.astimezone(ZoneInfo(tz_name)).utcoffset() or timedelta(0))
+
+
+def normalize_timezone(value) -> str:
+    """Platná volba časového pásma grafu, jinak DEFAULT_TIMEZONE."""
+    return value if value in _TIMEZONES else DEFAULT_TIMEZONE
 
 
 def _format_offset(offset: timedelta) -> str:
@@ -181,6 +193,16 @@ def filter_session(
         if end > session_start and start < session_end:
             result.append(candle)
     return result
+
+
+def chosen_session(provider: DataProvider, symbol: str, value: str) -> Optional[tuple[str, str, str]]:
+    """Hlavní seance instrumentu, když je zvolené RTH (jinak None = všechny svíčky).
+
+    Parametry:
+        provider, symbol: instrument.
+        value: zvolená seance (SESSION_RTH / SESSION_ETH).
+    """
+    return provider.regular_session(symbol) if value == SESSION_RTH else None
 
 
 def in_session(candle: Candle, timeframe: str, session: Optional[tuple[str, str, str]]) -> bool:

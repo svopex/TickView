@@ -468,10 +468,11 @@ window.TickViewChart = (function () {
         secondsVisible: withSeconds,
       },
     });
-    updateClock(s);
+    // Hodiny patří aktivnímu grafu, pásmo se ale může nastavit i jinému
+    updateClock(activeState());
   }
 
-  // Hodiny ve stavové liště: aktuální čas ve zvoleném pásmu + posun
+  // Hodiny ve stavové liště: aktuální čas v pásmu grafu s + posun
   function updateClock(s) {
     if (!s) return;
     const now = new Date();
@@ -1339,6 +1340,12 @@ window.TickViewChart = (function () {
         // Cmd+Z / Ctrl+Z vrátí poslední úpravu kreseb aktivního grafu
         event.preventDefault();
         undo(s);
+      } else if (event.key === 'Enter' && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        // ⌥+Enter / Alt+Enter zvětší aktivní graf přes celé rozložení (tlačítko
+        // stavové lišty; s jediným grafem je neaktivní a klik nic neudělá)
+        event.preventDefault();
+        const button = document.querySelector('.chart-maximize');
+        if (button && !event.repeat && !document.querySelector('.q-dialog')) button.click();
       } else if (event.key === 'Escape') {
         if (s.overlay.mode) exitTool(s);
         for (const other of state.values()) {

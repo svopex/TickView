@@ -63,6 +63,9 @@ EN = {
     "Replay: načítám {symbol} ({timeframe})…": "Replay: loading {symbol} ({timeframe})…",
     "Replay {symbol} · {timeframe} · {count} svíček": "Replay {symbol} · {timeframe} · {count} candles",
     "Načtení dat replaye selhalo: {error}": "Failed to load replay data: {error}",
+    "{symbol}: dividendy se nepodařilo načíst, graf ukazuje skutečné ceny (TRD): {error}": (
+        "{symbol}: dividends failed to load, the chart shows actual prices (TRD): {error}"
+    ),
     "Starší data {symbol} se nepodařilo načíst: {error}": "Failed to load older data for {symbol}: {error}",
     "{symbol} ({timeframe}): starší data nejsou k dispozici.": "{symbol} ({timeframe}): no older data available.",
     "Starší data se nepodařilo načíst: {error}": "Failed to load older data: {error}",

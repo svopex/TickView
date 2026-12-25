@@ -3,13 +3,15 @@
 Rozložení určuje počet grafů a jejich uspořádání (vzhled řeší CSS třída
 „layout-<id>“ v style.css). Uložená konfigurace drží rozložení, volby
 synchronizace, aktivní graf a stav každého grafu (symbol, timeframe, typ
-grafu, indikátory). Modul obsahuje jen čisté funkce – ukládání řeší UI.
+grafu, indikátory, časové pásmo, seance a ceny ADJ / TRD). Modul obsahuje jen čisté funkce – ukládání řeší UI.
 """
 
 import json
 
 from tickview.i18n import N_
 from tickview.indicators.compute import new_indicator, normalize_indicators
+from tickview.logic.dividends import DIVIDENDS_ADJUSTED, DIVIDENDS_TRADED
+from tickview.logic.sessions import DEFAULT_TIMEZONE, SESSION_RTH, SESSIONS, normalize_timezone
 from tickview.logic.styles import TIMEFRAMES, normalize_chart_type
 
 # Rozložení po řádcích nabídky podle počtu grafů: (počet, [(id, popis)]);
@@ -79,13 +81,44 @@ LAYOUT_SETTINGS_KEY = "layout"
 DEFAULT_SYMBOL = "binance:BTCUSDT"
 DEFAULT_TIMEFRAME = "1h"
 
+# Zobrazení grafu ze stavové lišty: časové pásmo, obchodní seance a ceny
+# upravené o dividendy; výchozí hodnoty = nový graf bez uložené konfigurace
+DEFAULT_VIEW: dict[str, str] = {
+    "timezone": DEFAULT_TIMEZONE, "session": SESSION_RTH, "dividends": DIVIDENDS_TRADED,
+}
+
+
+def normalize_view(data: dict) -> dict:
+    """Zobrazení grafu ze stavu grafu (klíče DEFAULT_VIEW); chybějící a neplatné hodnoty = výchozí."""
+    source = {**DEFAULT_VIEW, **data}
+    return {
+        "timezone": normalize_timezone(source["timezone"]),
+        "session": source["session"] if source["session"] in SESSIONS else DEFAULT_VIEW["session"],
+        "dividends": DIVIDENDS_ADJUSTED if source["dividends"] == DIVIDENDS_ADJUSTED else DIVIDENDS_TRADED,
+    }
+
+
+def apply_page_view(layouts: list[dict], view: dict) -> None:
+    """Nastaví zobrazení všem grafům rozložení.
+
+    Jednorázová migrace: časové pásmo a seance bývaly nastavením celé
+    stránky, teď patří ke grafu.
+
+    Parametry:
+        layouts: normalizované konfigurace rozložení (mění se).
+        view: dosavadní nastavení stránky {"timezone", "session"} (může být neúplné).
+    """
+    for layout in layouts:
+        for pane in layout["panes"]:
+            pane.update(normalize_view({**pane, **view}))
+
 
 def normalize_pane(data, fallback: dict | None = None) -> dict:
     """Stav jednoho grafu rozložení s doplněnými výchozími hodnotami.
 
     Parametry:
-        data: {"symbol": "zdroj:symbol", "timeframe", "chart_type", "indicators": [...]}
-            – může být neúplný nebo poškozený.
+        data: {"symbol": "zdroj:symbol", "timeframe", "chart_type", "indicators": [...],
+            "timezone", "session", "dividends"} – může být neúplný nebo poškozený.
         fallback: hodnoty, které se použijí místo chybějících (typicky aktivní
             graf při přidání nového grafu do rozložení).
     """
@@ -101,7 +134,10 @@ def normalize_pane(data, fallback: dict | None = None) -> dict:
     # Indikátory projdou stejnou kontrolou jako uložené indikátory jednoho grafu
     raw_indicators = source.get("indicators") if isinstance(source.get("indicators"), list) else base.get("indicators")
     indicators = normalize_indicators(raw_indicators)
-    return {"symbol": symbol, "timeframe": timeframe, "chart_type": chart_type, "indicators": indicators}
+    return {
+        "symbol": symbol, "timeframe": timeframe, "chart_type": chart_type, "indicators": indicators,
+        **normalize_view({**base, **source}),
+    }
 
 
 def normalize_layout(data, legacy: dict | None = None) -> dict:
@@ -164,7 +200,7 @@ def resize_panes(panes: list[dict], layout_id: str, active: int) -> list[dict]:
     count = LAYOUTS.get(layout_id, 1)
     template = panes[active] if 0 <= active < len(panes) else (panes[0] if panes else normalize_pane(None))
     kept = [dict(pane) for pane in panes[:count]]
-    # Nový graf má symbol, timeframe a typ aktivního grafu, ale bez indikátorů
-    # (jako v TradingView – indikátory patří ke konkrétnímu grafu)
-    extra = {"symbol": template["symbol"], "timeframe": template["timeframe"], "chart_type": template["chart_type"], "indicators": []}
+    # Nový graf je kopie aktivního bez indikátorů (jako v TradingView –
+    # indikátory patří ke konkrétnímu grafu)
+    extra = {**normalize_pane(template), "indicators": []}
     return kept + [dict(extra) for _ in range(count - len(kept))]

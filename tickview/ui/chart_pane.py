@@ -2,20 +2,25 @@
 
 Stránka může mít více grafů najednou; každý má vlastní symbol, timeframe,
 typ grafu, indikátory, načítání historie a živý stream. Ovládání stránky
-(horní lišta, watchlist, dialogy) působí na aktivní graf. Společné věci
-(seance, časové pásmo, stavová lišta, štítek zdroje) zprostředkuje objekt
-stránky předaný v konstruktoru.
+(horní lišta, watchlist, dialogy, volby stavové lišty) působí na aktivní
+graf. Společné věci (styl svíček, stavová lišta, štítek zdroje) zprostředkuje
+objekt stránky předaný v konstruktoru.
 """
 
 import asyncio
+import logging
 import time
+
+from nicegui import background_tasks
 
 from tickview.i18n import tr
 from tickview.logic.cache import KlineCache, fetch_history, fetch_recent, replay_drawing_source
+from tickview.logic.dividends import DIVIDENDS_ADJUSTED, DividendSteps, adjust_candles
+from tickview.logic.layouts import normalize_view
 from tickview.logic.replay import bucket_start, is_finer, merge_into
 from tickview.indicators.compute import compute_indicators, context_for, tail_payload
 from tickview.indicators.registry import get_indicator
-from tickview.logic.sessions import SESSION_RTH, filter_session, in_session
+from tickview.logic.sessions import chosen_session, filter_session, in_session
 from tickview.logic.styles import drawing_visible
 from tickview.providers import get_provider, provider_code
 from tickview.providers.base import (
@@ -29,9 +34,11 @@ from tickview.providers.base import (
     merge_candle,
     utc_now_ms,
 )
-from tickview.services import datafeeds
+from tickview.services import datafeeds, dividends
 from tickview.services.volume import with_live_volume
 from tickview.ui.lightweight_chart import LightweightChart
+
+log = logging.getLogger(__name__)
 
 # Kolik svíček historie se načte pro jedno zobrazení (a uloží do cache)
 DEFAULT_BARS = 600
@@ -53,11 +60,12 @@ class ChartPane:
 
     Parametry:
         page: objekt stránky – atributy cache (KlineCache), state (společné
-            nastavení: session, timezone, chart_style, theme) a metody
+            nastavení: chart_style, theme) a metody
             show_status(pane, zpráva, error), badge_changed(pane), replay
             (ReplayController otevřené session replaye) a pane_slot(pane)
             (pořadí grafu v rozložení – klíč indikátorů grafu v session).
-        config: stav grafu {"symbol": "zdroj:symbol", "timeframe", "chart_type", "indicators"}.
+        config: stav grafu {"symbol": "zdroj:symbol", "timeframe", "chart_type", "indicators"}
+            a zobrazení {"timezone", "session", "dividends"} (layouts.DEFAULT_VIEW).
         on_ready: async callback(pane) po inicializaci grafu v prohlížeči.
     """
 
@@ -71,6 +79,11 @@ class ChartPane:
         self.symbol: str | None = None
         self.timeframe: str = config["timeframe"]
         self.chart_type: str = config["chart_type"]
+        # Zobrazení ze stavové lišty (časové pásmo, seance, ceny ADJ / TRD)
+        self.view: dict[str, str] = normalize_view(config)
+        # Kroky úpravy cen o dividendy zobrazených svíček (prázdné = skutečné ceny,
+        # None = zdroj je nedodal a graf se zapnutým ADJ ukazuje skutečné ceny)
+        self.dividend_steps: DividendSteps | None = []
         # Aktivní indikátory grafu: v živém režimu živá sada, v replayi sada session
         self.indicators: list[dict] = list(config.get("indicators") or [])
         # Živá sada odložená, dokud graf ukazuje session (None = graf je v živém
@@ -148,6 +161,11 @@ class ChartPane:
         ('' = kresby replaye, ty patří k session)."""
         return "" if self.replay_session_id is not None else self.page.drawing_layout()
 
+    @property
+    def session(self) -> str:
+        """Platná obchodní seance grafu ("rth" / "eth") – v replayi seance, se kterou se počítá."""
+        return self.page.replay.trading_session if self.replay_covers() else self.view["session"]
+
     def config(self) -> dict:
         """Stav grafu k uložení do konfigurace rozložení."""
         return {
@@ -156,6 +174,7 @@ class ChartPane:
             "chart_type": self.chart_type,
             # Rozložení (a scanner) drží živé indikátory, sada session se ukládá k session
             "indicators": self.live_indicators if self.live_indicators is not None else self.indicators,
+            **self.view,
         }
 
     def set_chart_type(self, chart_type: str) -> None:
@@ -171,8 +190,10 @@ class ChartPane:
         přenačíst; graf ještě neinicializovaný v prohlížeči načte symbol sám.
 
         Parametry:
-            config: stav grafu {"symbol", "timeframe", "chart_type", "indicators"}.
+            config: stav grafu {"symbol", "timeframe", "chart_type", "indicators"} a zobrazení.
         """
+        # Časové pásmo pošle grafu set_symbol níže
+        self.view = normalize_view(config)
         indicators = list(config["indicators"])
         if self.live_indicators is not None:
             self.live_indicators = indicators
@@ -209,6 +230,29 @@ class ChartPane:
                 if not is_finer(timeframe, base) and timeframe not in MONTH_TIMEFRAMES
             ]
         return available
+
+    def view_applies(self, key: str) -> bool:
+        """Zda volba "session" nebo "dividends" mění svíčky grafu.
+
+        Krypto a forex seanci ani dividendy nemají; graf v replayi se řídí
+        seancí replaye a ukazuje skutečné ceny.
+        """
+        if not self.provider or not self.symbol or self.replay_covers():
+            return False
+        if key == "session":
+            return self.provider.regular_session(self.symbol) is not None
+        return self.provider.has_dividends(self.symbol)
+
+    def set_view(self, key: str, value: str) -> bool:
+        """Nastaví volbu zobrazení (klíč self.view); True = graf je potřeba přenačíst."""
+        if self.view[key] == value:
+            return False
+        self.view[key] = value
+        if key == "timezone":
+            # Osa, crosshair a hodiny – svíčky zůstávají
+            self.apply_timezone()
+            return False
+        return self.view_applies(key)
 
     def set_timeframe(self, value: str) -> bool:
         """Nastaví timeframe (bez načtení dat); False = beze změny nebo ho graf zobrazit neumí."""
@@ -247,7 +291,7 @@ class ChartPane:
         """Pošle grafu časové pásmo zobrazení (volba Exchange = pásmo burzy symbolu)."""
         provider = self.provider
         exchange = provider.exchange_timezone(self.symbol) if provider and self.symbol else "UTC"
-        self.chart.set_timezone(self.page.state["timezone"], exchange)
+        self.chart.set_timezone(self.view["timezone"], exchange)
 
     def push_symbol_info(self) -> None:
         """Nadpis tickeru v legendě grafu: štítek zdroje a „Název · timeframe · burza“."""
@@ -371,8 +415,9 @@ class ChartPane:
 
         Graf se přepočítává častěji než scanner a u zdroje bez streamu má i
         novější svíčky – signál na běžící svíčce by se jinak v tabulce a grafu rozcházel. Graf v replayi
-        (minulost) a graf jen s hlavní seancí (scanner počítá se všemi
-        svíčkami) se nepředávají.
+        (minulost), graf jen s hlavní seancí (scanner počítá se všemi
+        svíčkami) a graf s cenami upravenými o dividendy (scanner počítá se
+        skutečnými) se nepředávají.
 
         Parametry:
             indicators: instance indikátorů, nad kterými se počítalo.
@@ -381,7 +426,8 @@ class ChartPane:
         """
         scanner = getattr(self.page, "scanner", None)
         if scanner is None or self.closed or self.replay_shown or not candles \
-                or not self.provider_id or not self.symbol or self.active_session() is not None:
+                or not self.provider_id or not self.symbol or self.active_session() is not None \
+                or self.dividend_steps:
             return
         instances = [(spec, signals[spec["id"]]) for spec in indicators if spec["id"] in signals]
         scanner.update_from_chart(self.provider_id, self.symbol, self.timeframe, instances, candles[-1].open_time)
@@ -395,16 +441,51 @@ class ChartPane:
 
     def active_session(self):
         """Hlavní seance instrumentu, když je zvolené RTH (jinak None)."""
-        if self.page.state["session"] != SESSION_RTH or self.provider is None or not self.symbol:
+        if self.provider is None or not self.symbol:
             return None
-        return self.provider.regular_session(self.symbol)
+        return chosen_session(self.provider, self.symbol, self.session)
 
-    def session_filter(self):
-        """Továrna filtru seance pro základní svíčky replaye: funkce(timeframe) → filtr; None bez RTH."""
-        session = self.active_session()
-        if session is None:
-            return None
-        return lambda timeframe: (lambda chunk: filter_session(chunk, timeframe, session))
+    def wants_dividends(self) -> bool:
+        """True, když má graf ukazovat ceny upravené o dividendy."""
+        return self.view["dividends"] == DIVIDENDS_ADJUSTED and self.view_applies("dividends")
+
+    def dividends_shown(self) -> bool:
+        """True, když graf ukazuje ceny upravené o dividendy (False i tehdy, když je zdroj nedodal)."""
+        return self.wants_dividends() and self.dividend_steps is not None
+
+    def adjusted(self, candles: list[Candle], timeframe: str) -> list[Candle]:
+        """Svíčky zdroje s cenami, jaké ukazuje graf (kroky dividend_steps); bez úpravy beze změny.
+
+        Cache a filtr seance pracují se skutečnými cenami – upravuje se až těsně před zápisem do grafu.
+        """
+        if not self.dividend_steps:
+            return candles
+        return adjust_candles(candles, timeframe, self.dividend_steps, self.provider.exchange_timezone(self.symbol))
+
+    async def _first_dividend_steps(self, provider, symbol: str) -> tuple[DividendSteps | None, str]:
+        """První stažení kroků úpravy o dividendy: (kroky, ""), při chybě (None, hláška); nevyhazuje výjimky."""
+        try:
+            return await dividends.download_steps(self.cache, provider, symbol), ""
+        except Exception as exc:
+            message = tr("{symbol}: dividendy se nepodařilo načíst, graf ukazuje skutečné ceny (TRD): {error}")
+            return None, message.format(symbol=symbol, error=exc)
+
+    async def _refresh_dividend_steps(self, provider, symbol: str, shown: DividendSteps, seq: int) -> None:
+        """Na pozadí obnoví zastaralé kroky; když přibyla dividenda, graf se s nimi přenačte.
+
+        Parametry:
+            provider, symbol: instrument grafu.
+            shown: uložené kroky, se kterými graf ukazuje ceny.
+            seq: číslo načtení – mezitím přepnutý graf se nepřenačítá.
+        """
+        try:
+            steps = await dividends.download_steps(self.cache, provider, symbol)
+        except RuntimeError as exc:
+            # Platí poslední známé kroky, zkusí se to při dalším načtení
+            log.warning("Dividendy %s %s se neobnovily: %s", provider.id, symbol, exc)
+            return
+        if steps != shown and seq == self.load_seq and not self.closed:
+            await self.reload_chart()
 
     def show_loaded_status(self) -> None:
         # Souhrn načteného grafu ve stavové liště
@@ -445,6 +526,13 @@ class ChartPane:
         fetch_task: asyncio.Task | None = None
         preview_shown = False
         try:
+            # Ceny upravené o dividendy: uložené kroky platí hned (zastaralé se obnoví
+            # po načtení na pozadí), None = ještě nestažené
+            steps: DividendSteps | None = []
+            steps_fresh = True
+            steps_error = ""
+            if self.wants_dividends():
+                steps, steps_fresh = await dividends.stored_steps(self.cache, provider, symbol)
             # Náhled z cache a kresby symbolu (obojí bez sítě)
             preview, drawings = await asyncio.gather(
                 self.fetch_session_history(
@@ -459,15 +547,29 @@ class ChartPane:
             fetch_task = asyncio.create_task(
                 self.fetch_session_history(provider, symbol, timeframe, end_ms, min_count=min_count, seq=seq)
             )
-            if len(preview) >= VISIBLE_BARS:
+            # Bez kroků by náhled ukázal neupravené ceny – počká se na zdroj
+            if len(preview) >= VISIBLE_BARS and steps is not None:
+                self.dividend_steps = steps
+                preview = self.adjusted(preview, timeframe)
                 # Náhled z cache: svíčky s indikátory, kresby a živý stream hned
                 if not await self.show_initial(seq, preview, drawings, history_ready):
                     return
                 preview_shown = True
-            candles = await fetch_task
+            if steps is None:
+                # Poprvé se na dividendy čeká (stahují se souběžně se svíčkami)
+                candles, (steps, steps_error) = await asyncio.gather(
+                    fetch_task, self._first_dividend_steps(provider, symbol)
+                )
+                steps_fresh = True
+            else:
+                candles = await fetch_task
             if seq != self.load_seq:
                 # Mezitím uživatel zvolil jiný symbol/timeframe – zastaralou odpověď zahodíme
                 return
+            self.dividend_steps = steps
+            # Stavová lišta ukazuje ADJ jen s dostupnými dividendami
+            self.page.view_changed(self)
+            candles = self.adjusted(candles, timeframe)
             if preview_shown:
                 await self.refresh_candles(seq, candles)
             elif not candles:
@@ -479,7 +581,14 @@ class ChartPane:
                 return
             elif not await self.show_initial(seq, candles, drawings, history_ready):
                 return
-            self.show_loaded_status()
+            if steps_error:
+                self.status(steps_error, error=True)
+            else:
+                self.show_loaded_status()
+            if not steps_fresh:
+                # Až po svíčkách grafu a s nižší prioritou: celá denní historie z TWS trvá sekundy
+                with background_requests():
+                    background_tasks.create(self._refresh_dividend_steps(provider, symbol, steps, seq))
         except Exception as exc:
             if seq != self.load_seq:
                 return
@@ -616,6 +725,8 @@ class ChartPane:
                 self.replay_anchor = anchor
             if seq != self.load_seq:
                 return
+            # Replay obchoduje za skutečné ceny – bez úpravy o dividendy
+            self.dividend_steps = []
             if not await self.show_candles(seq, candles):
                 return
             await self.reload_drawings()
@@ -691,6 +802,8 @@ class ChartPane:
     ) -> list[Candle]:
         """Stáhne svíčky končící v end_ms, odfiltrované na zvolenou seanci (viz fetch_recent).
 
+        Ceny jsou skutečné; o dividendy je pro graf upraví adjusted().
+
         Začne oknem DEFAULT_BARS svíček; přestane i tehdy, když mezitím
         začalo jiné načtení (seq).
 
@@ -737,6 +850,7 @@ class ChartPane:
         async with self.load_lock:
             if seq != self.load_seq:
                 return
+            older = self.adjusted(older, timeframe)
             await self.chart.prepend_candles(older, exhausted=not older)
             if not older:
                 message = tr("{symbol} ({timeframe}): starší data nejsou k dispozici.")
@@ -844,7 +958,8 @@ class ChartPane:
                     gap = filter_session(gap, timeframe, session)
                     batch = [c for c in gap if last_open < c.open_time < candle.open_time] + batch
                 # Graf jedním voláním, podklad indikátorů a cache (jen uzavřená
-                # živá svíčka; doplněnou díru uložil už fetch_history)
+                # živá svíčka se skutečnými cenami; doplněnou díru uložil už fetch_history)
+                batch = self.adjusted(batch, timeframe)
                 await self.chart.update_candles(batch)
                 for batch_candle in batch:
                     self.merge_live_candle(batch_candle)

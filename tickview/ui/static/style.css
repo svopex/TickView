@@ -1195,7 +1195,7 @@
   display: none;
 }
 
-/* Stavová lišta: zprávy vlevo, seance a hodiny s časovým pásmem vpravo */
+/* Stavová lišta: zprávy vlevo, volby aktivního grafu vpravo (čas, seance, ADJ, zvětšení) */
 .statusbar-row {
   align-items: center;
   flex-wrap: nowrap;
@@ -1231,6 +1231,25 @@
   font-size: 11px;
   letter-spacing: 1px;
   color: #808080;
+}
+
+.statusbar-btn .q-icon {
+  font-size: 16px;
+}
+
+/* Název položky nabídky se štítkem (ADJ / TRD) */
+.view-item-title {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px !important;
+}
+
+.view-item-tag {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(128, 128, 128, 0.25);
+  font-size: 10px;
+  font-weight: 600;
 }
 
 /* Zvolená položka nabídky (seance, časové pásmo) */
@@ -2282,6 +2301,11 @@
   border: 2px solid #2962ff;
   pointer-events: none;
   z-index: 20;
+}
+
+/* Zvětšený aktivní graf (Maximize chart): mřížka má třídu layout-1, ostatní grafy jsou skryté */
+.chart-grid.maximized > .chart-container:not(.chart-active) {
+  display: none;
 }
 
 /* Uspořádání: sloupce × řádky; nepravidelná rozložení roztahují vybrané

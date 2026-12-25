@@ -35,6 +35,7 @@ from tickview.logic.replay import (
     trade_dict,
     trade_stats,
 )
+from tickview.logic.sessions import SESSION_RTH, chosen_session, filter_session
 from tickview.providers import get_provider
 from tickview.providers.base import TIMEFRAME_MS, Candle, DataProvider, is_closed, utc_now_ms
 
@@ -83,10 +84,10 @@ class ReplayFeed:
     Parametry:
         cache: cache svíček (stahuje se jen to, co v ní chybí).
         provider, symbol, base_tf: zdroj a základní timeframe session.
-        transform: úprava úseku svíček (filtr hlavní seance), None = beze změny.
+        session: hlavní seance, na kterou se svíčky omezí (viz filter_session), None = všechny.
     """
 
-    def __init__(self, cache: KlineCache, provider: DataProvider, symbol: str, base_tf: str, transform=None) -> None:
+    def __init__(self, cache: KlineCache, provider: DataProvider, symbol: str, base_tf: str, session=None) -> None:
         self.cache = cache
         self.provider = provider
         self.symbol = symbol
@@ -94,7 +95,7 @@ class ReplayFeed:
         self.step_ms = TIMEFRAME_MS[base_tf]
         # Délka jednoho dotazu na zdroj (CHUNK_SPAN_MS)
         self.span = CHUNK_SPAN_MS.get(base_tf, 30 * DAY_MS)
-        self.transform = transform
+        self.session = session
         self.candles: list[Candle] = []
         # Konec staženého úseku (ms, včetně) a příznak, že další data nejsou
         self.loaded_until: Optional[int] = None
@@ -112,7 +113,7 @@ class ReplayFeed:
             chunk = await fetch_history(self.provider, self.cache, self.symbol, self.base_tf, cursor, chunk_end)
             # Rozpracovaná svíčka současnosti do replaye nepatří (její závěr ještě není známý)
             chunk = [c for c in chunk if is_closed(c, self.step_ms, now_ms)]
-            result.extend(self.transform(chunk) if self.transform else chunk)
+            result.extend(filter_session(chunk, self.base_tf, self.session))
             cursor = chunk_end + 1
         return result
 
@@ -153,7 +154,7 @@ class ReplayFeed:
 
 
 async def probe_base_timeframe(
-    cache: KlineCache, provider: DataProvider, symbol: str, time_ms: int, session_filter=None,
+    cache: KlineCache, provider: DataProvider, symbol: str, time_ms: int, session=None,
     preferred: str | None = None,
 ) -> tuple[str | None, Candle | None]:
     """Nejjemnější základní timeframe, pro který má zdroj data v okolí času time_ms.
@@ -163,14 +164,14 @@ async def probe_base_timeframe(
     (None, None), když data nejsou.
 
     Parametry:
-        session_filter: funkce(timeframe) → filtr seance pro svíčky (nebo None).
+        session: hlavní seance, na kterou se svíčky omezí (viz filter_session), None = všechny.
         preferred: timeframe zvolený uživatelem (zkusí se jen ten).
     """
     candidates = [preferred] if preferred else list(BASE_TIMEFRAME_CANDIDATES)
     for timeframe in candidates:
         if timeframe not in provider.timeframes or timeframe in provider.aggregated:
             continue
-        feed = ReplayFeed(cache, provider, symbol, timeframe, session_filter(timeframe) if session_filter else None)
+        feed = ReplayFeed(cache, provider, symbol, timeframe, session)
         try:
             candles = await feed.fetch(time_ms - feed.span, time_ms)
         except Exception:
@@ -281,6 +282,11 @@ class ReplayController:
         return self.session["base_tf"] if self.session else "1m"
 
     @property
+    def trading_session(self) -> str:
+        """Obchodní seance ("rth" / "eth"), se kterou se replay počítá (platí pro všechny jeho grafy)."""
+        return self.session["trading_session"] if self.session else SESSION_RTH
+
+    @property
     def cursor(self) -> int:
         """Otevření poslední odkryté základní svíčky (ms)."""
         return self.feed.candles[self.index].open_time if self.feed and self.index >= 0 else 0
@@ -318,7 +324,7 @@ class ReplayController:
     # ----- otevření, založení, zavření -----
 
     async def create(
-        self, name: str, key: str, time_ms: int, settings: dict, session_filter=None, base_tf: str | None = None
+        self, name: str, key: str, time_ms: int, settings: dict, trading_session: str, base_tf: str | None = None
     ) -> Optional[int]:
         """Založí session se startem v čase time_ms (poslední odkrytá svíčka ≤ time_ms); vrátí id.
 
@@ -327,25 +333,27 @@ class ReplayController:
             key: symbol "zdroj:symbol".
             time_ms: čas, do kterého je historie odkrytá.
             settings: nastavení účtu (normalize_settings).
-            session_filter: funkce(timeframe) → filtr seance pro základní svíčky (nebo None).
+            trading_session: obchodní seance replaye ("rth" / "eth"); uloží se a dál se nemění.
             base_tf: základní timeframe (None = nejjemnější dostupný).
         """
         provider_id, _, symbol = key.partition(":")
         provider = get_provider(provider_id)
-        timeframe, candle = await probe_base_timeframe(self.cache, provider, symbol, time_ms, session_filter, base_tf)
+        session = chosen_session(provider, symbol, trading_session)
+        timeframe, candle = await probe_base_timeframe(self.cache, provider, symbol, time_ms, session, base_tf)
         if timeframe is None:
             message = tr("{symbol}: pro zvolený čas nejsou dostupná data replaye.")
             self.on_status(message.format(symbol=symbol), True)
             return None
         normalized = settings_for(provider, symbol, settings)
-        return await self.cache.create_replay_session(name, provider_id, symbol, timeframe, candle.open_time, normalized)
+        return await self.cache.create_replay_session(
+            name, provider_id, symbol, timeframe, candle.open_time, normalized, trading_session
+        )
 
-    async def open(self, session_id: int, session_filter=None) -> bool:
+    async def open(self, session_id: int) -> bool:
         """Otevře session: přepočítá stav účtu od začátku session po kurzor.
 
         Parametry:
             session_id: id session v databázi.
-            session_filter: funkce(timeframe) → filtr seance pro základní svíčky (stejný jako u grafů).
         """
         await self.close()
         row = await self.cache.get_replay_session(session_id)
@@ -359,8 +367,8 @@ class ReplayController:
             return False
         settings = settings_for(provider, row["symbol"], row["settings"])
         self.on_status(tr("Načítám session {name}…").format(name=row["name"]), False)
-        transform = session_filter(row["base_tf"]) if session_filter else None
-        feed = ReplayFeed(self.cache, provider, row["symbol"], row["base_tf"], transform)
+        session = chosen_session(provider, row["symbol"], row["trading_session"])
+        feed = ReplayFeed(self.cache, provider, row["symbol"], row["base_tf"], session)
         try:
             await feed.load(row["start_ms"], row["cursor_ms"])
         except Exception as exc:

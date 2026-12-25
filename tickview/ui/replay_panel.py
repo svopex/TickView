@@ -833,7 +833,7 @@ class ReplayUI:
         self.new_dialog.close()
         self.host.show_status(tr("Zakládám replay {name} – hledám data…").format(name=name), False)
         session_id = await self.controller.create(
-            name, key, start, self.new_fields.collect(), pane.session_filter(), base
+            name, key, start, self.new_fields.collect(), pane.session, base
         )
         if session_id is None:
             return
@@ -852,7 +852,7 @@ class ReplayUI:
         pane = self.host.active()
         if pane.key != key:
             await self.host.load_symbol(key)
-        if await self.controller.open(session_id, self.host.active().session_filter()):
+        if await self.controller.open(session_id):
             self.panel.set_visibility(True)
             message = tr("Replay {name}: {time}. Mezerník = play / pauza, Shift+→ = krok.")
             self.host.show_status(

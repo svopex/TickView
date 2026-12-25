@@ -224,6 +224,26 @@ class YahooProvider(DataProvider):
             return US_EQUITY_SESSION
         return None
 
+    def has_dividends(self, symbol: str) -> bool:
+        """Akcie a ETF (indexy, forex, futures ani krypto dividendy nemají)."""
+        return self.symbol_kind(symbol) == "stock"
+
+    async def dividend_closes(self, symbol: str) -> list[tuple[str, float, float]]:
+        """Sloupce Close a Adj Close denní historie (obě řady jsou upravené o splity)."""
+
+        def load() -> pd.DataFrame:
+            # raise_errors: chyba se vyhodí (jinak by vypadala jako symbol bez dat)
+            return yf.Ticker(symbol).history(
+                period="max", interval="1d", auto_adjust=False, actions=False, raise_errors=True
+            )
+
+        df = await asyncio.to_thread(load)
+        return [
+            (day.date().isoformat(), float(close), float(adjusted))
+            for day, close, adjusted in zip(df.index, df["Close"], df["Adj Close"])
+            if pd.notna(close) and pd.notna(adjusted)
+        ]
+
     async def describe(self, symbol: str) -> dict:
         """Název a burza z vyhledávání Yahoo (blokující volání ve vlákně, cache v paměti)."""
         if symbol in self._describe_cache:

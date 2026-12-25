@@ -183,6 +183,9 @@ EN = {
     "token nemá žádný {kind} účet": "the token has no {kind} account",
     "websocket Binance znovu připojen": "Binance websocket reconnected",
     "websocket Binance odpojen: {error}": "Binance websocket disconnected: {error}",
+    # Úprava cen o dividendy
+    "TWS nevrátila ceny {symbol} upravené o dividendy.": "TWS returned no dividend-adjusted prices for {symbol}.",
+    "zdroj pro symbol denní ceny nemá": "the source has no daily prices for the symbol",
     "TWS ({host}:{port}) není dostupná – další pokus za {seconds} s.": (
         "TWS ({host}:{port}) is not available – next attempt in {seconds} s."
     ),

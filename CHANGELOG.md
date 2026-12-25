@@ -2,6 +2,16 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.16.0
+
+- Časové pásmo a seance RTH / ETH ve stavové liště patří ke grafu (dřív platily pro celou stránku)
+  a ukládají se s rozložením; „Použít na všechny grafy“ je nastaví všem najednou. Dosavadní volbu
+  převezmou všechny grafy.
+- Ceny akcií a ETF z Yahoo, Alpaca a IBKR lze upravit o dividendy (ADJ / TRD ve stavové liště),
+  výplaty pak v grafu nevypadají jako propad. Alerty, scanner a replay počítají dál se skutečnými cenami.
+- Aktivní graf lze zvětšit přes celé rozložení tlačítkem ve stavové liště nebo ⌥ + Enter (Alt + Enter).
+- Replay si pamatuje seanci, se kterou vznikl, takže výsledky nezávisí na volbě grafu při otevření.
+
 ## 0.15.0
 
 - Přepočet scanneru trvá milisekundy místo desítek sekund a tabulka se obnovuje každých 5 s

@@ -2,7 +2,7 @@
 
 Uložené rozložení je pojmenovaná kopie celé konfigurace rozložení grafů
 (rozložení, synchronizace, aktivní graf a stav každého grafu – symbol,
-timeframe, typ grafu, indikátory). Rozložení lze rychle přepínat; jedno je
+timeframe, typ grafu, indikátory, zobrazení). Rozložení lze rychle přepínat; jedno je
 vždy aktivní. Se zapnutým automatickým ukládáním (Autosave) se do aktivního
 rozložení průběžně ukládá každá změna, jinak až příkazem Save layout.
 

@@ -21,9 +21,11 @@ from tickview.logic.indicator_templates import (
 )
 from tickview.indicators.compute import new_indicator
 from tickview.logic.layouts import (
+    DEFAULT_VIEW,
     LAYOUT_SECTIONS,
     LAYOUTS,
     add_volume_indicator,
+    apply_page_view,
     load_layout,
     normalize_layout,
     resize_panes,
@@ -208,6 +210,26 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(load_layout("{x", None)["layout"], "1")
         self.assertEqual(normalize_layout({"layout": "2v", "active": True})["active"], 0)
 
+    def test_view_of_pane(self) -> None:
+        # Chybějící graf je kopie prvního včetně zobrazení, neplatné hodnoty nahradí výchozí
+        view = {"timezone": "UTC", "session": "eth", "dividends": "adj"}
+        raw = {"layout": "3v", "panes": [view, {"timezone": "Mars/Base", "session": "x", "dividends": 5}]}
+        views = [{key: pane[key] for key in DEFAULT_VIEW} for pane in normalize_layout(raw)["panes"]]
+        self.assertEqual(views, [view, DEFAULT_VIEW, view])
+
+    def test_view_migrates_from_page_settings(self) -> None:
+        # Čas a seance bývaly nastavením stránky: převezmou je všechny grafy, chybějící nastavení výchozí
+        layouts = [normalize_layout({"layout": "2v"}), normalize_layout(None)]
+        apply_page_view(layouts, {"timezone": "Europe/Prague", "session": "eth"})
+        for layout in layouts:
+            for pane in layout["panes"]:
+                self.assertEqual(
+                    {key: pane[key] for key in DEFAULT_VIEW},
+                    {"timezone": "Europe/Prague", "session": "eth", "dividends": "trd"},
+                )
+        apply_page_view(layouts, {})
+        self.assertEqual(layouts[0]["panes"][0]["session"], "eth")
+
     def test_resize_panes(self) -> None:
         panes = [
             {"symbol": "binance:BTCUSDT", "timeframe": "1h", "chart_type": "candles", "indicators": [new_indicator("sma")]},
@@ -217,7 +239,13 @@ class LayoutTest(unittest.TestCase):
         grown = resize_panes(panes, "4", active=1)
         self.assertEqual(len(grown), 4)
         self.assertEqual(grown[0]["symbol"], "binance:BTCUSDT")
-        self.assertEqual(grown[2], {"symbol": "yahoo:MSFT", "timeframe": "1D", "chart_type": "line", "indicators": []})
+        self.assertEqual(
+            grown[2],
+            {"symbol": "yahoo:MSFT", "timeframe": "1D", "chart_type": "line", "indicators": [], **DEFAULT_VIEW},
+        )
+        # Nový graf převezme i zobrazení aktivního (čas, seance, ADJ)
+        view = {"timezone": "UTC", "session": "eth", "dividends": "adj"}
+        self.assertEqual({key: resize_panes([{**panes[0], **view}], "2v", 0)[1][key] for key in view}, view)
         # Zmenšení: zůstanou první grafy
         shrunk = resize_panes(grown, "1", active=3)
         self.assertEqual(len(shrunk), 1)

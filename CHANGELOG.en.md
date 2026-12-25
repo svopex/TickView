@@ -2,6 +2,16 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.16.0
+
+- The time zone and the RTH / ETH session in the status bar belong to the chart (previously to the whole
+  page) and are saved with the layout; “Apply to all charts” sets them for all charts at once. All charts
+  take over the previous choice.
+- Prices of stocks and ETFs from Yahoo, Alpaca and IBKR can be adjusted for dividends (ADJ / TRD in the
+  status bar), so payouts no longer look like price drops. Alerts, scanner and replay keep using actual prices.
+- The active chart can be maximized over the whole layout with a status bar button or ⌥ + Enter (Alt + Enter).
+- A replay remembers the session it was created with, so results don't depend on the chart's choice when opened.
+
 ## 0.15.0
 
 - A scanner recalculation takes milliseconds instead of tens of seconds and the table refreshes every 5 s

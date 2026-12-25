@@ -77,6 +77,7 @@ from tickview.logic.layouts import (
     LAYOUTS,
     SYNC_OPTIONS,
     add_volume_indicator,
+    apply_page_view,
     load_layout,
     normalize_layout,
     resize_panes,
@@ -161,6 +162,7 @@ from tickview.logic.styles import (
     normalize_text_options,
     templates_key,
 )
+from tickview.logic.dividends import DIVIDENDS_ADJUSTED, DIVIDENDS_TRADED
 from tickview.logic.replay import DEFAULT_REWIND_MODE, REWIND_MODES
 from tickview.logic.sessions import (
     SESSION_ETH,
@@ -244,20 +246,21 @@ SNAPSHOT_ACTIONS = (
     ("download", "download", "Download image"),
     ("copy", "content_copy", "Copy image"),
 )
-SNAPSHOT_SHORTCUTS = {
-    "mac": {"download": "⌥⌘S", "copy": "⇧⌘S"},
-    "other": {"download": "Ctrl+Alt+S", "copy": "Ctrl+Shift+S"},
+# Popisky klávesových zkratek podle systému (snímek grafu, zvětšení grafu)
+SHORTCUTS = {
+    "mac": {"download": "⌥⌘S", "copy": "⇧⌘S", "maximize": "⌥ + Enter"},
+    "other": {"download": "Ctrl+Alt+S", "copy": "Ctrl+Shift+S", "maximize": "Alt + Enter"},
 }
 
 
-def snapshot_shortcut_labels(user_agent: str) -> dict[str, str]:
-    """Vrátí popisky zkratek snímku grafu (akce download / copy → text) podle prohlížeče.
+def shortcut_labels(user_agent: str) -> dict[str, str]:
+    """Vrátí popisky zkratek (akce download / copy / maximize → text) podle prohlížeče.
 
     Parametry:
         user_agent: hlavička User-Agent požadavku na stránku.
     """
     # Na zařízeních Apple (User-Agent obsahuje „Mac OS“) se zkratky píšou symboly ⌥⇧⌘, jinde Ctrl+…
-    return SNAPSHOT_SHORTCUTS["mac" if "Mac OS" in user_agent else "other"]
+    return SHORTCUTS["mac" if "Mac OS" in user_agent else "other"]
 
 
 def _static_version() -> str:
@@ -333,8 +336,8 @@ async def _build_index(
         + "".join(f'<script src="/static/{name}?v={STATIC_VERSION}"></script>' for name in STATIC_SCRIPTS)
     )
 
-    # Zkratky snímku grafu v nabídce podle systému prohlížeče (macOS ⌥⌘S, jinde Ctrl+Alt+S)
-    snapshot_shortcuts = snapshot_shortcut_labels(context.client.request.headers.get("user-agent", ""))
+    # Popisky zkratek podle systému prohlížeče (macOS ⌥⌘S, jinde Ctrl+Alt+S)
+    shortcuts = shortcut_labels(context.client.request.headers.get("user-agent", ""))
 
     # Nastavení z minula: motiv, poslední symbol a timeframe (starší nastavení
     # jediného grafu – použijí se pro první graf, dokud není uložené rozložení)
@@ -343,9 +346,6 @@ async def _build_index(
     last_timeframe = await cache.get_setting("last_timeframe", "1h") or "1h"
     # Aktivní indikátory z minula (neplatné položky se vynechají)
     saved_indicators = load_saved_indicators(await cache.get_setting("indicators"))
-    # Časové pásmo zobrazení a obchodní seance z minula
-    saved_timezone = await cache.get_setting("timezone", "local") or "local"
-    saved_session = await cache.get_setting("session", SESSION_RTH) or SESSION_RTH
     # Režim magnetu z minula (off / weak / strong)
     saved_magnet = await cache.get_setting("magnet", "off") or "off"
     # Styl svíček (Settings grafu)
@@ -378,6 +378,14 @@ async def _build_index(
     # konfigurace rozložení, do úložiště se zapíše při přepnutí a dalších akcích)
     saved_layouts_raw = await cache.get_setting(SAVED_LAYOUTS_KEY)
     saved_layouts = load_saved_layouts(saved_layouts_raw, layout_config, utc_now_ms())
+    # Jednorázová migrace: časové pásmo a obchodní seance bývaly nastavením celé
+    # stránky, teď patří ke grafu – převezmou je grafy všech rozložení
+    view_migrated = False
+    if not await cache.get_setting("chart_view_migrated"):
+        page_view = {key: value for key in ("timezone", "session") if (value := await cache.get_setting(key))}
+        apply_page_view([layout_config, *(item["config"] for item in saved_layouts["items"])], page_view)
+        view_migrated = bool(page_view)
+        await cache.set_setting("chart_view_migrated", "1")
     if saved_layouts["autosave"]:
         saved_layouts = store_layout_config(saved_layouts, layout_config)
     saved_layouts_dump = dump_saved_layouts(saved_layouts)
@@ -423,13 +431,13 @@ async def _build_index(
         # Oblíbené indikátory (hvězdička v nabídce indikátorů); neznámé druhy se
         # nefiltrují, aby se dočasně nenačtený vlastní indikátor neztratil z oblíbených
         "favorite_indicators": load_favorites(await cache.get_setting("favorite_indicators"), None),
-        "timezone": saved_timezone,
-        "session": saved_session,
         "magnet": saved_magnet,
         # Rozložení a synchronizace mezi grafy
         "layout": layout_config["layout"],
         "sync": layout_config["sync"],
         "active": layout_config["active"],
+        # Aktivní graf je zvětšený přes ostatní grafy rozložení (neukládá se)
+        "maximized": False,
         # Uložená rozložení {"active", "autosave", "items"} (logic.saved_layouts)
         "saved_layouts": saved_layouts,
         # Šablony indikátorů (seznam z nastavení)
@@ -493,6 +501,7 @@ async def _build_index(
     # Objekt stránky pro grafy rozložení (společné nastavení a hlášení stavu)
     page = SimpleNamespace(
         cache=cache, state=state, show_status=pane_status, badge_changed=badge_changed,
+        view_changed=lambda pane: refresh_view_buttons() if pane is active() else None,
         # Scanner: graf mu předává signály svého symbolu (řádek tabulky odpovídá grafu)
         scanner=scanner,
         pane_slot=panes.index,
@@ -525,7 +534,7 @@ async def _build_index(
             push_alert_lines=lambda: push_alert_lines(),
             load_symbol=lambda key: load_symbol(key),
             show_time=lambda pane, time_ms: pane.chart.show_time(time_ms // 1000),
-            replay_changed=lambda: (push_overview(), paint_badge()),
+            replay_changed=lambda: (push_overview(), paint_badge(), refresh_view_buttons()),
             delete_drawing=lambda pane, drawing_id: delete_pane_drawing(pane, drawing_id),
             alerts_blocked=lambda: alerts_blocked(),
             right_panel=lambda: state["right_panel"],
@@ -850,7 +859,7 @@ async def _build_index(
         refresh_watchlist_active()
         refresh_timeframes()
         render_chart_type_bar()
-        refresh_session_button()
+        refresh_view_buttons()
         paint_badge()
 
     def sync_targets(kind: str, pane: ChartPane | None = None) -> list[ChartPane]:
@@ -1853,7 +1862,7 @@ async def _build_index(
         await refresh_symbol_drawings(pane)
         show_status(tr("{drawing}: nastavení uloženo.").format(drawing=DRAWING_LABELS.get(kind, kind)))
 
-    # ---------- časové pásmo a obchodní seance (stavová lišta) ----------
+    # ---------- zobrazení aktivního grafu (stavová lišta: čas, seance, ceny ADJ / TRD) ----------
 
     def mark_active(items: dict, active_value: str, css_class: str = "menu-item-active") -> None:
         # Zvýrazní zvolenou položku (nabídky, přepínače) třídou css_class a ostatním ji odebere
@@ -1861,40 +1870,32 @@ async def _build_index(
             on = value == active_value
             item.classes(add=css_class if on else "", remove="" if on else css_class)
 
-    def make_timezone_click(value: str):
-        async def _handler() -> None:
-            await set_timezone(value)
-
-        return _handler
-
-    async def set_timezone(value: str) -> None:
-        # Časové pásmo osy, crosshairu a hodin (všechny grafy); uloží se a přetrvá restart
-        state["timezone"] = value
-        mark_active(timezone_items, value)
-        for pane in panes:
-            pane.apply_timezone()
-        await cache.set_setting("timezone", value)
-
-    def refresh_session_button() -> None:
-        # Popisek RTH/ETH; u instrumentu aktivního grafu bez rozšířených hodin
-        # (krypto, forex, Yahoo) přepínač nemá vliv, proto je neaktivní
+    def refresh_view_buttons() -> None:
+        """Stavová lišta podle aktivního grafu; volba, která na graf nemá vliv, je neaktivní."""
         pane = active()
-        available = bool(pane.provider and pane.symbol and pane.provider.regular_session(pane.symbol))
-        session_button.text = "RTH" if state["session"] == SESSION_RTH else "ETH"
-        if available:
-            session_button.props(remove="disable")
-        else:
-            session_button.props("disable")
-        mark_active(session_items, state["session"])
+        session_button.text = pane.session.upper()
+        dividends_button.text = (DIVIDENDS_ADJUSTED if pane.dividends_shown() else DIVIDENDS_TRADED).upper()
+        for key, button in (("session", session_button), ("dividends", dividends_button)):
+            button.set_enabled(pane.view_applies(key))
+        for key, items in view_items.items():
+            mark_active(items, pane.view[key])
+        # Hromadná volba a zvětšení mají smysl jen s více grafy
+        for item in view_all_items:
+            item.set_visibility(len(panes) > 1)
+        maximize_button.set_enabled(len(panes) > 1)
+        maximize_button.props(f"icon={'close_fullscreen' if state['maximized'] else 'open_in_full'}")
 
-    async def set_session(value: str) -> None:
-        # Přepnutí seance: uloží volbu a přenačte grafy (RTH filtruje svíčky)
-        if value == state["session"]:
-            return
-        state["session"] = value
-        await cache.set_setting("session", value)
-        refresh_session_button()
-        await asyncio.gather(*(pane.reload_chart() for pane in panes))
+    async def set_view(key: str, value: str, targets: list[ChartPane]) -> None:
+        """Nastaví volbu zobrazení grafům targets, uloží ji v rozložení a přenačte grafy, kterým mění svíčky.
+
+        Parametry:
+            key: klíč ChartPane.view ("timezone", "session", "dividends").
+            value: nová hodnota.
+            targets: grafy, kterých se změna týká.
+        """
+        changed = [pane for pane in targets if pane.set_view(key, value)]
+        refresh_view_buttons()
+        await asyncio.gather(*(pane.reload_chart() for pane in changed), save_layout())
 
     # ---------- Settings grafu (styl svíček, šablony) ----------
 
@@ -2568,7 +2569,7 @@ async def _build_index(
             await set_drawing_mode(saved_cursor if saved_cursor in CURSOR_MODES else None)
             paint_action("magnet", state["magnet"] != "off")
             await restore_favorites()
-            mark_active(timezone_items, state["timezone"])
+            refresh_view_buttons()
             build_chart_type_menu()
         await apply_pane_settings(pane)
         # Uložený symbol grafu: rozložení se kvůli tomu znovu neukládá a čáry
@@ -3792,7 +3793,9 @@ async def _build_index(
 
     def paint_layout() -> None:
         # Třída mřížky podle rozložení a zvýraznění rozložení v nabídce
-        chart_grid.classes(replace=f"chart-grid layout-{state['layout']}")
+        # (zvětšený graf = mřížka jediného grafu, ostatní jsou skryté)
+        layout = "1 maximized" if state["maximized"] else state["layout"]
+        chart_grid.classes(replace=f"chart-grid layout-{layout}")
         mark_active(layout_items, state["layout"])
         for key, switch in sync_switches.items():
             switch.value = state["sync"][key]
@@ -3802,6 +3805,8 @@ async def _build_index(
 
         Vrací zachované (dřívější) grafy – nově vytvořené se načtou samy po inicializaci.
         """
+        # Nové rozložení se ukáže celé, i když byl některý graf zvětšený
+        state["maximized"] = False
         count = len(configs)
         for pane in panes[count:]:
             pane.close()
@@ -3817,6 +3822,13 @@ async def _build_index(
         paint_layout()
         active().chart.set_active()
         refresh_active_ui()
+
+    def toggle_maximize() -> None:
+        """Zvětší aktivní graf přes ostatní grafy rozložení, podruhé rozložení vrátí."""
+        if len(panes) > 1:
+            state["maximized"] = not state["maximized"]
+            paint_layout()
+            refresh_view_buttons()
 
     async def set_layout(layout_id: str) -> None:
         """Změní rozložení: přebývající grafy odebere, nové převezmou symbol aktivního grafu."""
@@ -4357,7 +4369,7 @@ async def _build_index(
                             ui.icon(icon).classes("tpl-menu-icon")
                             ui.label(label)
                             ui.space()
-                            ui.label(snapshot_shortcuts[action]).classes("snapshot-shortcut")
+                            ui.label(shortcuts[action]).classes("snapshot-shortcut")
             # Přepínač jazyka rozhraní (CS / EN); změna znovu načte stránku
             ui.toggle({code: code.upper() for code in LANGUAGES}, value=language, on_change=lambda e: change_language(e.value)).props(
                 "dense no-caps unelevated"
@@ -4438,31 +4450,76 @@ async def _build_index(
                 # Lišta přehrávání a panel obchodů replaye (jen s otevřenou session)
                 replay_ui.build_bar()
                 replay_ui.build_panel()
-                # Stavová lišta: zprávy vlevo, vpravo seance (RTH/ETH) a hodiny
-                # s volbou časového pásma (jako v TradingView)
+                # Stavová lišta: zprávy vlevo, vpravo volby aktivního grafu – hodiny
+                # s časovým pásmem, seance (RTH / ETH), ceny upravené o dividendy
+                # (ADJ / TRD) a zvětšení grafu (jako v TradingView)
                 with ui.row().classes("statusbar-row w-full"):
                     status_label = ui.label("").classes("statusbar")
-                    with ui.button("RTH").props("flat dense no-caps").classes("statusbar-btn") as session_button:
-                        with ui.menu().classes("statusbar-menu"):
-                            ui.label("SESSION").classes("statusbar-menu-header")
-                            session_items = {
-                                SESSION_RTH: ui.menu_item(
-                                    "Regular trading hours", on_click=lambda: set_session(SESSION_RTH)
-                                ),
-                                SESSION_ETH: ui.menu_item(
-                                    "Extended trading hours", on_click=lambda: set_session(SESSION_ETH)
-                                ),
-                            }
+                    # Položky nabídek podle klíče ChartPane.view: {klíč: {hodnota: položka}}
+                    view_items: dict[str, dict] = {"timezone": {}, "session": {}, "dividends": {}}
+                    view_all_items: list = []
+
+                    def add_view_item(key: str, value: str, label: str = "") -> ui.menu_item:
+                        # Položka nabídky: volba aktivního grafu
+                        item = ui.menu_item(label, on_click=lambda: set_view(key, value, [active()]))
+                        view_items[key][value] = item
+                        return item
+
+                    def add_dividends_item(value: str, label: str, description: str) -> None:
+                        # Dvouřádková položka: název se štítkem (ADJ / TRD) a vysvětlení
+                        with add_view_item("dividends", value), ui.column().classes("tpl-recent-text"):
+                            with ui.row().classes("view-item-title"):
+                                ui.label(label)
+                                ui.label(value.upper()).classes("view-item-tag")
+                            ui.label(description).classes("tpl-recent-desc")
+
+                    def add_view_all_item(key: str) -> None:
+                        # Volba aktivního grafu platí pro celé rozložení
+                        with ui.element("div") as section:
+                            ui.separator()
+                            ui.menu_item(
+                                tr("Použít na všechny grafy"),
+                                on_click=lambda: set_view(key, active().view[key], list(panes)),
+                            )
+                        view_all_items.append(section)
+
                     with ui.button().props("flat dense no-caps").classes("statusbar-btn tz-clock") as timezone_button:
                         ui.label("").classes("tz-clock-text")
                         with ui.menu().props("max-height=70vh").classes("statusbar-menu"):
-                            timezone_items = {}
                             for tz_value, tz_label in [("UTC", "UTC"), ("exchange", "Exchange"), ("local", tr("Místní čas"))]:
-                                timezone_items[tz_value] = ui.menu_item(tz_label, on_click=make_timezone_click(tz_value))
+                                add_view_item("timezone", tz_value, tz_label)
+                            # Hromadná volba nahoře – seznam měst je delší než okno
+                            add_view_all_item("timezone")
                             ui.separator()
                             for tz_value, tz_label in timezone_options():
-                                timezone_items[tz_value] = ui.menu_item(tr(tz_label), on_click=make_timezone_click(tz_value))
+                                add_view_item("timezone", tz_value, tr(tz_label))
                     timezone_button.tooltip(tr("Časové pásmo grafu"))
+                    with ui.button("RTH").props("flat dense no-caps").classes("statusbar-btn") as session_button:
+                        with ui.menu().classes("statusbar-menu"):
+                            ui.label("SESSION").classes("statusbar-menu-header")
+                            add_view_item("session", SESSION_RTH, "Regular trading hours")
+                            add_view_item("session", SESSION_ETH, "Extended trading hours")
+                            add_view_all_item("session")
+                    session_button.tooltip(tr("Obchodní seance grafu"))
+                    with ui.button("TRD").props("flat dense no-caps").classes("statusbar-btn") as dividends_button:
+                        with ui.menu().classes("statusbar-menu"):
+                            ui.label("DIVIDENDS").classes("statusbar-menu-header")
+                            add_dividends_item(
+                                DIVIDENDS_ADJUSTED, "Adjusted for dividends",
+                                tr("Ceny před každým ex-datem jsou snížené o vyplacené dividendy, takže nevypadají jako propad."),
+                            )
+                            add_dividends_item(
+                                DIVIDENDS_TRADED, "As traded",
+                                tr("Ceny bez úprav, výplata se v den ex-data ukáže jako propad."),
+                            )
+                            add_view_all_item("dividends")
+                    dividends_button.tooltip(tr("Úprava cen grafu o dividendy"))
+                    maximize_button = (
+                        ui.button(icon="open_in_full", on_click=toggle_maximize)
+                        .props("flat dense")
+                        .classes("statusbar-btn chart-maximize")
+                    )
+                    maximize_button.tooltip(tr("Zvětšit graf přes celé rozložení ({shortcut})").format(shortcut=shortcuts["maximize"]))
             # Pravý panel jako v TradingView: obsah podle tlačítka pravé lišty
             # (Watchlist / Alerty); opětovný klik na aktivní tlačítko panel skryje
             with ui.column().classes("right-panel") as right_panel:
@@ -5124,7 +5181,7 @@ async def _build_index(
     # Grafy rozložení (vytvoří se v mřížce; data načtou po inicializaci v prohlížeči)
     for pane_config in layout_config["panes"]:
         panes.append(create_pane(pane_config))
-    if volume_migrated:
+    if volume_migrated or view_migrated:
         await save_layout()
     paint_layout()
     render_indicator_templates()

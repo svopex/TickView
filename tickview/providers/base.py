@@ -73,6 +73,23 @@ def utc_now_ms() -> int:
     return int(time_module.time() * 1000)
 
 
+def utc_day(time_ms: int) -> str:
+    """Datum UTC "RRRR-MM-DD" okamžiku v ms (den denní svíčky podle jejího otevření)."""
+    return datetime.fromtimestamp(time_ms / 1000, tz=timezone.utc).date().isoformat()
+
+
+def pair_closes(traded: list["Candle"], adjusted: list["Candle"]) -> list[tuple[str, float, float]]:
+    """Spojí denní svíčky se skutečnými a upravenými cenami podle dne: (den, skutečný závěr, upravený).
+
+    Výsledek pro DataProvider.dividend_closes; dny jen v jedné řadě se vynechají.
+    """
+    adjusted_closes = {utc_day(candle.open_time): candle.close for candle in adjusted}
+    return [
+        (day, candle.close, adjusted_closes[day])
+        for candle in traded if (day := utc_day(candle.open_time)) in adjusted_closes
+    ]
+
+
 def is_closed(candle: "Candle", step_ms: int, now_ms: int) -> bool:
     """True, když období svíčky už uplynulo (svíčka se nezmění a smí do cache)."""
     return candle.open_time + step_ms <= now_ms
@@ -660,6 +677,19 @@ class DataProvider(ABC):
         (krypto, forex) – přepínač RTH/ETH pak nemá vliv.
         """
         return None
+
+    def has_dividends(self, symbol: str) -> bool:
+        """Zda instrument může vyplácet dividendy a zdroj umí ceny o ně upravit
+        (dividend_closes); False = přepínač ADJ/TRD nemá vliv."""
+        return False
+
+    async def dividend_closes(self, symbol: str) -> list[tuple[str, float, float]]:
+        """Denní závěry pro úpravu cen o dividendy: (den "RRRR-MM-DD", skutečný, upravený) vzestupně.
+
+        Obě řady musí mít stejně zohledněné splity, aby se lišily jen o
+        dividendy. Chyba zdroje se vyhazuje, prázdný seznam = zdroj symbol nemá.
+        """
+        return []
 
     async def describe(self, symbol: str) -> dict:
         """Název instrumentu a burza pro nadpis grafu: {"name", "exchange"}.

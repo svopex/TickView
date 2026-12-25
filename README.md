@@ -20,10 +20,13 @@ grafy vykresluje open-source knihovna Lightweight Charts™ od TradingView
 ## Funkce
 
 - **Grafy** – 11 typů (svíčky, Heikin Ashi, Line, Area, Baseline…), timeframy
-  1s–12M podle zdroje, motiv tmavý / světlý / podle systému, časová pásma, seance RTH / ETH,
-  donačítání historie při posunu doleva, snímek grafu (Download / Copy image).
+  1s–12M podle zdroje, motiv tmavý / světlý / podle systému, donačítání historie při
+  posunu doleva, snímek grafu (Download / Copy image).
+- **Stavová lišta** – volby aktivního grafu: časové pásmo, seance RTH / ETH, ceny upravené
+  o dividendy (ADJ) nebo skutečné (TRD); „Použít na všechny grafy“ je rozšíří na celé rozložení.
 - **Více grafů** – rozložení 1–16 grafů se synchronizací symbolu, intervalu, crosshairu
-  a času; pojmenovaná rozložení (Save / Open layout, Autosave) s vlastními kresbami.
+  a času; zvětšení aktivního grafu (⌥ / Alt + Enter); pojmenovaná rozložení
+  (Save / Open layout, Autosave) s vlastními kresbami.
 - **Indikátory** – 29 vestavěných (SMA, EMA, VWAP, Bollinger, RSI, MACD, Volume,
   TPO – profily sbalit / rozložit pravým tlačítkem…), COT report a vlastní v Pythonu;
   Settings (Inputs / Style / Visibility) s živým náhledem v grafu, šablony.
@@ -98,6 +101,8 @@ Přehled zdrojů: Settings → Přehled zdrojů dat; hledání nabízí jen při
   https://openapi.ctrader.com. Tam založit aplikaci, Client ID, Secret, Access
   a Refresh token vložit do Settings → cTrader; token se obnovuje sám. Dodává
   i objem pro forex, kovy a CFD z IBKR (ruční mapování `ctrader.symbols`).
+- **Dividendy (ADJ)** – akcie a ETF z Yahoo, Alpaca a IBKR; každý zdroj počítá z vlastních
+  upravených závěrů. Platí jen pro zobrazení: alerty, scanner, replay i kresby drží skutečné ceny.
 - **COT** – trh se odvodí ze symbolu (futures, forex, kovy, indexy, krypto),
   jinak se zadá kód CFTC; report platí v grafu až od zveřejnění (pátek 15:30 NY).
 
