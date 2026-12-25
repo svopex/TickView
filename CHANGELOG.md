@@ -2,6 +2,12 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.16.2
+
+- Dialog O aplikaci má nový vzhled: nahoře logo a verze, pod nimi dlaždice (seznam změn, web, zdrojový
+  kód, nahlášení chyby); technické údaje jsou sbalené, autor a licence v patičce.
+- Stavová lišta je o 20 % vyšší a má o 20 % větší písmo.
+
 ## 0.16.1
 
 - „Použít na všechny grafy“ u časového pásma, seance a dividend je zaškrtávátko: zapnuté drží volbu

@@ -2,22 +2,19 @@
 
 EN = {
     "Systém": "System",
-    "Architektura": "Architecture",
     "Interpret": "Interpreter",
     "Složka dat": "Data folder",
-    "O aplikaci": "About",
     "Verze {version}": "Version {version}",
-    "Burzovní a krypto grafy ve stylu TradingView – pouze pro čtení, bez obchodování.": (
-        "Stock and crypto charts in the style of TradingView – read-only, no trading."
+    "Burzovní a krypto grafy ve stylu TradingView\u00a0– pouze pro čtení, bez obchodování.": (
+        "Stock and crypto charts in the style of TradingView\u00a0– read-only, no trading."
     ),
+    "Co přinesly nové verze": "What's new in each version",
     "Web projektu": "Project website",
-    "Zdrojový kód na GitHubu": "Source code on GitHub",
-    "Nahlásit chybu na GitHubu": "Report a bug on GitHub",
-    "Autor a licence": "Author and license",
-    "Autor": "Author",
-    "Web autora": "Author's website",
+    "Představení a instalace": "Overview and installation",
+    "Zdrojový kód": "Source code",
+    "Nahlásit chybu": "Report a bug",
+    "Technické údaje": "Technical details",
     "Poslat e-mail": "Send e-mail",
-    "Licence": "License",
     "Zavřít": "Close",
     "Seznam změn": "Changelog",
     "Seznam změn se nepodařilo načíst.": "The changelog could not be loaded.",

@@ -2,6 +2,12 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.16.2
+
+- The About dialog has a new look: logo and version at the top, tiles below (changelog, website, source
+  code, bug report); technical details are collapsed, author and license are in the footer.
+- The status bar is 20% taller with 20% larger text.
+
 ## 0.16.1
 
 - “Apply to all charts” for the time zone, session and dividends is a checkbox: when on, the choice stays

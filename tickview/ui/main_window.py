@@ -2593,7 +2593,7 @@ async def _build_index(
             for label, url in links:
                 with ui.row().classes("settings-link-row"):
                     ui.label(f"{label}:").classes("settings-note")
-                    ui.link(url, url, new_tab=True).classes("about-link settings-link")
+                    ui.link(url, url, new_tab=True).classes("settings-link")
 
     # Klíče sekce ctrader v config.yaml zadávané v dialogu (symbols se upravuje jen v souboru)
     CTRADER_FIELDS = ("client_id", "client_secret", "access_token", "refresh_token", "account_id")
