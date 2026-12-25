@@ -2,6 +2,14 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.17.0
+
+- Sessions in the status bar match TradingView: Regular (RTH), Extended (ETH), 23 hours (23H – including the
+  exchanges' night session 21:00–4:00 New York) and 24 hours (24H – including off-exchange overnight trading
+  from 20:00). 23 and 24 hours are available for US stocks from Alpaca and IBKR; other sources have no night data.
+- Extended for Alpaca and IBKR shows only 4:00–20:00 New York again (since 6 December 2026 it also contained the
+  exchanges' night session). Existing ETH replays were switched to 23 hours, so their results don't change.
+
 ## 0.16.3
 
 - The About dialog is a clearer window: links as buttons with coloured icons, application and computer

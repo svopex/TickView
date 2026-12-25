@@ -2,6 +2,14 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Historie změn.
 
+## 0.17.0
+
+- Seance ve stavové liště jsou jako v TradingView: Regular (RTH), Extended (ETH), 23 hours (23H – i noční
+  seance burz 21:00–4:00 New York) a 24 hours (24H – i noční obchodování mimo burzy od 20:00).
+  23 a 24 hours mají americké akcie z Alpaca a IBKR, ostatní zdroje noční data neposílají.
+- Extended ukazuje u Alpaca a IBKR zase jen 4:00–20:00 New York (od 6. 12. 2026 v něm byla i noční
+  seance burz). Dosavadní replaye s ETH přešly na 23 hours, jejich výsledky se nemění.
+
 ## 0.16.3
 
 - Dialog O aplikaci je přehlednější okno: odkazy jako tlačítka s barevnými ikonami, údaje o aplikaci

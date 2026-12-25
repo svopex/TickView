@@ -165,11 +165,7 @@ from tickview.logic.styles import (
 )
 from tickview.logic.dividends import DIVIDENDS_ADJUSTED, DIVIDENDS_TRADED
 from tickview.logic.replay import DEFAULT_REWIND_MODE, REWIND_MODES
-from tickview.logic.sessions import (
-    SESSION_ETH,
-    SESSION_RTH,
-    timezone_options,
-)
+from tickview.logic.sessions import SESSION_LABELS, timezone_options
 from tickview.providers import ALL_PROVIDER_IDS, PROVIDERS, get_provider, provider_code, provider_symbol
 from tickview.providers.alpaca import DEFAULT_ENDPOINT as ALPACA_DEFAULT_ENDPOINT
 from tickview.providers.ctrader import CTraderProvider
@@ -1879,8 +1875,12 @@ async def _build_index(
         dividends_button.text = (DIVIDENDS_ADJUSTED if pane.dividends_shown() else DIVIDENDS_TRADED).upper()
         for key, button in (("session", session_button), ("dividends", dividends_button)):
             button.set_enabled(pane.view_applies(key))
+        # Seance se zvýrazní ta, kterou graf opravdu ukazuje; 23 a 24 hours jen u instrumentů s nočními daty
+        shown = {**pane.view, "session": pane.session}
         for key, items in view_items.items():
-            mark_active(items, pane.view[key])
+            mark_active(items, shown[key])
+        for value, item in view_items["session"].items():
+            item.set_visibility(value in pane.sessions())
         # Volba pro všechny grafy a zvětšení mají smysl jen s více grafy
         for section in view_all_sections:
             section.set_visibility(len(panes) > 1)
@@ -4458,7 +4458,7 @@ async def _build_index(
                 replay_ui.build_bar()
                 replay_ui.build_panel()
                 # Stavová lišta: zprávy vlevo, vpravo volby aktivního grafu – hodiny
-                # s časovým pásmem, seance (RTH / ETH), ceny upravené o dividendy
+                # s časovým pásmem, seance (RTH / ETH / 23H / 24H), ceny upravené o dividendy
                 # (ADJ / TRD) a zvětšení grafu (jako v TradingView)
                 with ui.row().classes("statusbar-row w-full"):
                     status_label = ui.label("").classes("statusbar")
@@ -4503,8 +4503,8 @@ async def _build_index(
                     with ui.button("RTH").props("flat dense no-caps").classes("statusbar-btn") as session_button:
                         with ui.menu().classes("statusbar-menu"):
                             ui.label("SESSION").classes("statusbar-menu-header")
-                            add_view_item("session", SESSION_RTH, "Regular trading hours")
-                            add_view_item("session", SESSION_ETH, "Extended trading hours")
+                            for session_value, session_label in SESSION_LABELS.items():
+                                add_view_item("session", session_value, session_label)
                             add_view_sync_check("session")
                     session_button.tooltip(tr("Obchodní seance grafu"))
                     with ui.button("TRD").props("flat dense no-caps").classes("statusbar-btn") as dividends_button:

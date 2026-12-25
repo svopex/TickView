@@ -564,6 +564,10 @@ class IbkrProvider(DataProvider):
             return listing.session
         return None if is_midpoint(symbol) or future_spec(symbol) else US_EQUITY_SESSION
 
+    def has_overnight(self, symbol: str) -> bool:
+        """Americké akcie: souhrn SMART obsahuje i noční seanci burz (21:00–4:00 New York, od 6. 12. 2026)."""
+        return self.regular_session(symbol) == US_EQUITY_SESSION
+
     def has_price_spikes(self, symbol: str) -> bool:
         """Data MIDPOINT (forex, kovy, CFD) mají při otevření trhu chybné knoty ze
         středu bid/ask, akcie v souhrnu burz SMART občas chybný obchod (VWCE za
@@ -697,15 +701,31 @@ class IbkrProvider(DataProvider):
             segments = [(await self._qualified(ib, symbol), start_ms, end_ms)]
         candles: list[Candle] = []
         for contract, seg_start, seg_end in segments:
-            delta_seconds = max(60, (seg_end - seg_start) // 1000)
-            end_dt = datetime.fromtimestamp(seg_end / 1000, tz=timezone.utc)
-            bars = await self._request_bars(
-                ib, contract, symbol, timeframe, end_dt, self._duration(delta_seconds)
-            )
-            # TWS může vrátit data mimo požadovaný úsek – ořízneme
-            candles += [c for bar in bars if (c := self._bar_to_candle(bar)) and seg_start <= c.open_time <= seg_end]
+            candles += await self._contract_candles(ib, contract, symbol, timeframe, seg_start, seg_end)
         candles.sort(key=lambda c: c.open_time)
         return candles
+
+    async def overnight_history(
+        self, symbol: str, timeframe: str, start_ms: int, end_ms: int
+    ) -> list[Candle]:
+        """Noční obchodování na burze OVERNIGHT (stejný kontrakt, jiná burza); bez dat vrací prázdný seznam."""
+        ib = await self._ensure_connected()
+        listed = await self._qualified(ib, symbol)
+        contract = Contract(
+            secType=listed.secType, conId=listed.conId, symbol=listed.symbol,
+            exchange="OVERNIGHT", currency=listed.currency,
+        )
+        return await self._contract_candles(ib, contract, symbol, timeframe, start_ms, end_ms)
+
+    async def _contract_candles(
+        self, ib: IB, contract: Contract, symbol: str, timeframe: str, start_ms: int, end_ms: int
+    ) -> list[Candle]:
+        """Svíčky jednoho kontraktu v intervalu (UTC ms, včetně)."""
+        delta_seconds = max(60, (end_ms - start_ms) // 1000)
+        end_dt = datetime.fromtimestamp(end_ms / 1000, tz=timezone.utc)
+        bars = await self._request_bars(ib, contract, symbol, timeframe, end_dt, self._duration(delta_seconds))
+        # TWS může vrátit data mimo požadovaný úsek – ořízneme
+        return [c for bar in bars if (c := self._bar_to_candle(bar)) and start_ms <= c.open_time <= end_ms]
 
     def has_dividends(self, symbol: str) -> bool:
         """Akcie a ETF; forex, kovy, CFD a futures dividendy nemají."""

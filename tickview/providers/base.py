@@ -62,6 +62,8 @@ WEEK_ORIGIN_MS = 4 * DAY_MS
 
 # Hlavní obchodní seance amerických akcií (RTH): pásmo, otevření, zavření
 US_EQUITY_SESSION = ("America/New_York", "09:30", "16:00")
+# Rozšířené hodiny amerických akcií: od začátku pre-market do konce after-hours
+US_EXTENDED_SESSION = ("America/New_York", "04:00", "20:00")
 
 # Interval dotazování (polling) živých dat v sekundách: intraday vs. denní/týdenní
 POLL_SECONDS_INTRADAY = 15.0
@@ -674,9 +676,23 @@ class DataProvider(ABC):
         """Hlavní obchodní seance pro filtr RTH: (pásmo, "HH:MM" od, "HH:MM" do).
 
         None = zdroj rozšířené hodiny neposílá nebo instrument žádné nemá
-        (krypto, forex) – přepínač RTH/ETH pak nemá vliv.
+        (krypto, forex) – volba seance pak nemá vliv.
         """
         return None
+
+    def has_overnight(self, symbol: str) -> bool:
+        """Zda zdroj posílá i noční seanci burz (americké akcie) a umí overnight_history;
+        False = data končí rozšířenými hodinami a seance 23 a 24 hours se nenabízejí."""
+        return False
+
+    async def overnight_history(
+        self, symbol: str, timeframe: str, start_ms: int, end_ms: int
+    ) -> list[Candle]:
+        """Svíčky nočního obchodování mimo burzy (20:00–4:00 New York) pro seanci 24 hours.
+
+        Volá se jen u instrumentů s has_overnight a s timeframy nejvýš 1h.
+        """
+        return []
 
     def has_dividends(self, symbol: str) -> bool:
         """Zda instrument může vyplácet dividendy a zdroj umí ceny o ně upravit

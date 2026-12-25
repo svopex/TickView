@@ -20,7 +20,14 @@ from tickview.logic.layouts import normalize_view
 from tickview.logic.replay import bucket_start, is_finer, merge_into
 from tickview.indicators.compute import compute_indicators, context_for, tail_payload
 from tickview.indicators.registry import get_indicator
-from tickview.logic.sessions import chosen_session, filter_session, in_session
+from tickview.logic.sessions import (
+    SESSION_24H,
+    available_sessions,
+    effective_session,
+    filter_session,
+    in_session,
+    session_source,
+)
 from tickview.logic.styles import drawing_visible
 from tickview.providers import get_provider, provider_code
 from tickview.providers.base import (
@@ -163,8 +170,17 @@ class ChartPane:
 
     @property
     def session(self) -> str:
-        """Platná obchodní seance grafu ("rth" / "eth") – v replayi seance, se kterou se počítá."""
-        return self.page.replay.trading_session if self.replay_covers() else self.view["session"]
+        """Platná obchodní seance grafu – v replayi seance, se kterou se počítá, jinak zvolená
+        (instrument bez nočních dat má místo 23 a 24 hours Extended)."""
+        value = self.page.replay.trading_session if self.replay_covers() else self.view["session"]
+        return effective_session(self.provider, self.symbol, value) if self.provider and self.symbol else value
+
+    @property
+    def feed(self):
+        """Zdroj svíček grafu podle seance (viz session_source); None = graf nemá symbol."""
+        if self.provider is None or not self.symbol:
+            return None
+        return session_source(self.provider, self.symbol, self.session)[0]
 
     def config(self) -> dict:
         """Stav grafu k uložení do konfigurace rozložení."""
@@ -230,6 +246,10 @@ class ChartPane:
                 if not is_finer(timeframe, base) and timeframe not in MONTH_TIMEFRAMES
             ]
         return available
+
+    def sessions(self) -> tuple[str, ...]:
+        """Seance, které lze pro zobrazený instrument zvolit; prázdné = graf nemá symbol."""
+        return available_sessions(self.provider, self.symbol) if self.provider and self.symbol else ()
 
     def view_applies(self, key: str) -> bool:
         """Zda volba "session" nebo "dividends" mění svíčky grafu.
@@ -415,8 +435,8 @@ class ChartPane:
 
         Graf se přepočítává častěji než scanner a u zdroje bez streamu má i
         novější svíčky – signál na běžící svíčce by se jinak v tabulce a grafu rozcházel. Graf v replayi
-        (minulost), graf jen s hlavní seancí (scanner počítá se všemi
-        svíčkami) a graf s cenami upravenými o dividendy (scanner počítá se
+        (minulost), graf s jinou seancí než scanner (ten počítá se všemi
+        svíčkami burz) a graf s cenami upravenými o dividendy (scanner počítá se
         skutečnými) se nepředávají.
 
         Parametry:
@@ -427,7 +447,7 @@ class ChartPane:
         scanner = getattr(self.page, "scanner", None)
         if scanner is None or self.closed or self.replay_shown or not candles \
                 or not self.provider_id or not self.symbol or self.active_session() is not None \
-                or self.dividend_steps:
+                or self.session == SESSION_24H or self.dividend_steps:
             return
         instances = [(spec, signals[spec["id"]]) for spec in indicators if spec["id"] in signals]
         scanner.update_from_chart(self.provider_id, self.symbol, self.timeframe, instances, candles[-1].open_time)
@@ -440,10 +460,10 @@ class ChartPane:
     # ---------- historie a živá data ----------
 
     def active_session(self):
-        """Hlavní seance instrumentu, když je zvolené RTH (jinak None)."""
+        """Hodiny seance, na které se svíčky zdroje filtrují (viz session_source), jinak None."""
         if self.provider is None or not self.symbol:
             return None
-        return chosen_session(self.provider, self.symbol, self.session)
+        return session_source(self.provider, self.symbol, self.session)[1]
 
     def wants_dividends(self) -> bool:
         """True, když má graf ukazovat ceny upravené o dividendy."""
@@ -504,8 +524,8 @@ class ChartPane:
         vymění celý dataset se zachovaným pohledem. Stream do grafu zapisuje
         až po doplnění, aby se jeho svíčky nekřížily se staženými.
         """
-        provider, symbol, timeframe = self.provider, self.symbol, self.timeframe
-        if provider is None or not symbol or self.closed:
+        provider, feed, symbol, timeframe = self.provider, self.feed, self.symbol, self.timeframe
+        if feed is None or self.closed:
             return
         self.load_seq += 1
         seq = self.load_seq
@@ -536,7 +556,7 @@ class ChartPane:
             # Náhled z cache a kresby symbolu (obojí bez sítě)
             preview, drawings = await asyncio.gather(
                 self.fetch_session_history(
-                    provider, symbol, timeframe, end_ms, min_count=min_count, seq=seq, cache_only=True
+                    feed, symbol, timeframe, end_ms, min_count=min_count, seq=seq, cache_only=True
                 ),
                 self.cache.load_drawings(*self.drawing_owner, self.drawing_layout),
             )
@@ -545,7 +565,7 @@ class ChartPane:
             # Stažení ze zdroje běží souběžně s vykreslením náhledu (a svůj slot
             # v omezovači dotazů si zabere dřív než přihlášení ke streamu)
             fetch_task = asyncio.create_task(
-                self.fetch_session_history(provider, symbol, timeframe, end_ms, min_count=min_count, seq=seq)
+                self.fetch_session_history(feed, symbol, timeframe, end_ms, min_count=min_count, seq=seq)
             )
             # Bez kroků by náhled ukázal neupravené ceny – počká se na zdroj
             if len(preview) >= VISIBLE_BARS and steps is not None:
@@ -690,7 +710,7 @@ class ChartPane:
         neběží. Svíčky grafu se zarovnávají podle poslední svíčky ze zdroje.
         """
         replay = self.page.replay
-        provider, symbol = self.provider, self.symbol
+        symbol = self.symbol
         cursor = replay.cursor
         if is_finer(self.timeframe, replay.base_tf):
             # Jemnější timeframe než přesnost replaye zobrazit nejde – přepneme na základní
@@ -705,7 +725,7 @@ class ChartPane:
         self.status(tr("Replay: načítám {symbol} ({timeframe})…").format(symbol=symbol, timeframe=timeframe))
         try:
             history = await self.fetch_session_history(
-                provider, symbol, timeframe, cursor, min_count=self.required_bars(), seq=seq
+                self.feed, symbol, timeframe, cursor, min_count=self.required_bars(), seq=seq
             )
             history = [candle for candle in history if candle.open_time <= cursor]
             if seq != self.load_seq:
@@ -808,7 +828,7 @@ class ChartPane:
         začalo jiné načtení (seq).
 
         Parametry:
-            provider, symbol, timeframe: co se stahuje.
+            provider, symbol, timeframe: co se stahuje (zdroj podle seance, viz feed).
             end_ms: konec intervalu (ms UTC, včetně).
             min_count: kolik svíček po filtru seance stačí.
             seq: číslo načtení, ke kterému dotaz patří (self.load_seq).
@@ -832,9 +852,9 @@ class ChartPane:
         historii označí za vyčerpanou. recompute=False = indikátory přepočítá
         volající až na konci (ensure_history).
         """
-        provider, symbol, timeframe = self.provider, self.symbol, self.timeframe
+        provider, symbol, timeframe = self.feed, self.symbol, self.timeframe
         seq = self.load_seq
-        if provider is None or not symbol or before_s is None:
+        if provider is None or before_s is None:
             return
         try:
             older = await self.fetch_session_history(
@@ -934,8 +954,8 @@ class ChartPane:
                 self.set_badge(live)
                 session = self.active_session()
                 if session and not in_session(candle, timeframe, session):
-                    # RTH: svíčky pre-market / after-hours do grafu nepatří, do
-                    # cache ano (uzavřené) – pro přepnutí na ETH
+                    # Svíčky mimo zvolenou seanci do grafu nepatří, do cache
+                    # ano (uzavřené) – pro přepnutí na delší seanci
                     if is_closed(candle, step_ms, utc_now_ms()):
                         await self.cache.store(provider.id, symbol, timeframe, [candle])
                     continue
@@ -964,7 +984,8 @@ class ChartPane:
                 for batch_candle in batch:
                     self.merge_live_candle(batch_candle)
                 now_ms = utc_now_ms()
-                if is_closed(candle, step_ms, now_ms):
+                # Svíčky 24 hours jsou sloučené ze dvou řad cache, do ní se zapíší až ze zdrojů
+                if is_closed(candle, step_ms, now_ms) and provider is self.provider:
                     await self.cache.store(provider.id, symbol, timeframe, [candle])
                 # Indikátory: po doplnění díry celé, jinak jen poslední body a
                 # nejvýš jednou za LIVE_INDICATOR_REFRESH_S (nová svíčka hned)
@@ -1003,7 +1024,7 @@ class ChartPane:
             ready: stream zapisuje svíčky do grafu až po jeho nastavení (viz consume_stream).
         """
         self.cancel_stream()
-        provider = self.provider
+        provider = self.feed
         if provider is None or not provider.supports_stream:
             self.set_badge(False)
             return

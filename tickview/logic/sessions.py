@@ -1,9 +1,13 @@
-"""Obchodní seance (RTH / ETH) a časová pásma pro zobrazení grafu.
+"""Obchodní seance a časová pásma pro zobrazení grafu.
 
-RTH (regular trading hours) = jen hlavní obchodní hodiny burzy, ETH
-(extended trading hours) = včetně pre-market a after-hours. Zdroje, které
-rozšířené hodiny posílají (IBKR, Alpaca), stahují vždy ETH data; RTH se
-z nich vybírá filtrem (cache tak drží jednu sadu dat pro obě seance).
+Seance jako v TradingView (hodiny amerických akcií v čase New York):
+    Regular (RTH) – hlavní obchodní hodiny burzy, 9:30–16:00,
+    Extended (ETH) – i pre-market a after-hours, 4:00–20:00,
+    23 hours – i noční seance burz, 21:00–20:00,
+    24 hours – i noční obchodování mimo burzy, 20:00–20:00.
+Zdroje stahují vždy všechno, co burzy posílají; kratší seance se z toho
+vybírají filtrem (cache tak drží jednu sadu dat). Jen 24 hours k nim přidává
+svíčky z druhé řady (viz session_source).
 """
 
 import re
@@ -11,12 +15,19 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from tickview.providers.base import TIMEFRAME_MS, Candle, DataProvider
+from tickview.providers.all_hours import AllHoursProvider
+from tickview.providers.base import TIMEFRAME_MS, US_EXTENDED_SESSION, Candle, DataProvider
 
 # Hodnoty nastavení seance
 SESSION_RTH = "rth"
 SESSION_ETH = "eth"
-SESSIONS = (SESSION_RTH, SESSION_ETH)
+SESSION_23H = "23h"
+SESSION_24H = "24h"
+# Názvy seancí v nabídce (jako v TradingView) v pořadí od nejkratší
+SESSION_LABELS = {
+    SESSION_RTH: "Regular", SESSION_ETH: "Extended", SESSION_23H: "23 hours", SESSION_24H: "24 hours",
+}
+SESSIONS = tuple(SESSION_LABELS)
 # Časové pásmo grafu bez vlastní volby ("local" = pásmo prohlížeče, dál
 # "exchange" = pásmo burzy, "UTC" nebo IANA název)
 DEFAULT_TIMEZONE = "local"
@@ -162,17 +173,17 @@ def timezone_options(now: Optional[datetime] = None) -> list[tuple[str, str]]:
 def filter_session(
     candles: list[Candle], timeframe: str, session: Optional[tuple[str, str, str]]
 ) -> list[Candle]:
-    """Ponechá jen svíčky hlavní obchodní seance (RTH).
+    """Ponechá jen svíčky obchodní seance (RTH, ETH).
 
-    Svíčka zůstane, když se její období alespoň zčásti překrývá s hlavními
-    hodinami v pracovní den (např. 1h svíčka 9:00 se seancí od 9:30).
+    Svíčka zůstane, když se její období alespoň zčásti překrývá s hodinami
+    seance v pracovní den (např. 1h svíčka 9:00 se seancí od 9:30).
     Denní a delší timeframy ani instrumenty bez seance (krypto, forex) se
     nefiltrují.
 
     Parametry:
         candles: svíčky (open_time v ms UTC).
         timeframe: kanonický timeframe svíček.
-        session: (IANA pásmo burzy, "HH:MM" otevření, "HH:MM" zavření) nebo None.
+        session: (IANA pásmo burzy, "HH:MM" otevření, "HH:MM" zavření) nebo None (viz session_source).
     """
     step_ms = TIMEFRAME_MS[timeframe]
     if session is None or step_ms >= TIMEFRAME_MS["1D"]:
@@ -184,7 +195,7 @@ def filter_session(
     result = []
     for candle in candles:
         start = datetime.fromtimestamp(candle.open_time / 1000, tz=timezone.utc).astimezone(zone)
-        # Víkend: hlavní seance neprobíhá
+        # Víkend: seance neprobíhá
         if start.weekday() >= 5:
             continue
         session_start = start.replace(hour=open_time.hour, minute=open_time.minute, second=0, microsecond=0)
@@ -195,16 +206,38 @@ def filter_session(
     return result
 
 
-def chosen_session(provider: DataProvider, symbol: str, value: str) -> Optional[tuple[str, str, str]]:
-    """Hlavní seance instrumentu, když je zvolené RTH (jinak None = všechny svíčky).
+def available_sessions(provider: DataProvider, symbol: str) -> tuple[str, ...]:
+    """Seance, které má smysl u instrumentu nabízet (23 a 24 hours jen s nočními daty)."""
+    return SESSIONS if provider.has_overnight(symbol) else (SESSION_RTH, SESSION_ETH)
+
+
+def effective_session(provider: DataProvider, symbol: str, value: str) -> str:
+    """Zvolená seance; 23 a 24 hours u instrumentu bez nočních dat platí jako Extended."""
+    return value if value in available_sessions(provider, symbol) else SESSION_ETH
+
+
+def session_source(
+    provider: DataProvider, symbol: str, value: str
+) -> tuple[DataProvider, Optional[tuple[str, str, str]]]:
+    """Odkud brát svíčky seance a jak je omezit: (zdroj svíček, hodiny pro filter_session).
+
+    Hodiny None = všechny svíčky zdroje. Extended se filtruje jen u instrumentu
+    s nočními daty, 24 hours má zdroj doplněný o noční obchodování mimo burzy.
 
     Parametry:
         provider, symbol: instrument.
-        value: zvolená seance (SESSION_RTH / SESSION_ETH).
+        value: zvolená seance (jedna ze SESSIONS).
     """
-    return provider.regular_session(symbol) if value == SESSION_RTH else None
+    session = effective_session(provider, symbol, value)
+    if session == SESSION_RTH:
+        return provider, provider.regular_session(symbol)
+    if session == SESSION_24H:
+        return AllHoursProvider(provider), None
+    if session == SESSION_ETH and provider.has_overnight(symbol):
+        return provider, US_EXTENDED_SESSION
+    return provider, None
 
 
 def in_session(candle: Candle, timeframe: str, session: Optional[tuple[str, str, str]]) -> bool:
-    """True, když svíčka patří do hlavní seance (viz filter_session)."""
+    """True, když svíčka patří do seance (viz filter_session)."""
     return bool(filter_session([candle], timeframe, session))

@@ -22,9 +22,9 @@ grafy vykresluje open-source knihovna Lightweight Charts™ od TradingView
 - **Grafy** – 11 typů (svíčky, Heikin Ashi, Line, Area, Baseline…), timeframy
   1s–12M podle zdroje, motiv tmavý / světlý / podle systému, donačítání historie při
   posunu doleva, snímek grafu (Download / Copy image).
-- **Stavová lišta** – volby aktivního grafu: časové pásmo, seance RTH / ETH, ceny upravené
-  o dividendy (ADJ) nebo skutečné (TRD); zaškrtnuté „Použít na všechny grafy“ drží volbu
-  stejnou v celém rozložení.
+- **Stavová lišta** – volby aktivního grafu: časové pásmo, seance (Regular, Extended, 23 hours,
+  24 hours), ceny upravené o dividendy (ADJ) nebo skutečné (TRD); zaškrtnuté „Použít na všechny
+  grafy“ drží volbu stejnou v celém rozložení.
 - **Více grafů** – rozložení 1–16 grafů se synchronizací symbolu, intervalu, crosshairu
   a času; zvětšení aktivního grafu (⌥ / Alt + Enter); pojmenovaná rozložení
   (Save / Open layout, Autosave) s vlastními kresbami.
@@ -102,6 +102,10 @@ Přehled zdrojů: Settings → Přehled zdrojů dat; hledání nabízí jen při
   https://openapi.ctrader.com. Tam založit aplikaci, Client ID, Secret, Access
   a Refresh token vložit do Settings → cTrader; token se obnovuje sám. Dodává
   i objem pro forex, kovy a CFD z IBKR (ruční mapování `ctrader.symbols`).
+- **Seance** – americké akcie v čase New York: Regular 9:30–16:00, Extended 4:00–20:00,
+  23 hours 21:00–20:00 (i noční seance burz, od 6. 12. 2026), 24 hours 20:00–20:00 (i noční
+  obchodování mimo burzy: Alpaca z Blue Ocean, IBKR z burzy OVERNIGHT). 23 a 24 hours jen
+  u Alpaca a IBKR. Alerty a scanner počítají se všemi svíčkami burz (23 hours).
 - **Dividendy (ADJ)** – akcie a ETF z Yahoo, Alpaca a IBKR; každý zdroj počítá z vlastních
   upravených závěrů. Platí jen pro zobrazení: alerty, scanner, replay i kresby drží skutečné ceny.
 - **COT** – trh se odvodí ze symbolu (futures, forex, kovy, indexy, krypto),

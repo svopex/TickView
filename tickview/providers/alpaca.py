@@ -202,8 +202,12 @@ class AlpacaProvider(DataProvider):
         return US_EQUITY_SESSION[0]
 
     def regular_session(self, symbol: str) -> Optional[tuple[str, str, str]]:
-        """Bary Alpaca obsahují i pre-market a after-hours; RTH 9:30–16:00 New York."""
+        """Bary Alpaca obsahují i obchodování mimo hlavní hodiny; RTH 9:30–16:00 New York."""
         return US_EQUITY_SESSION
+
+    def has_overnight(self, symbol: str) -> bool:
+        """SIP obsahuje i noční seanci burz (21:00–4:00 New York, od 6. 12. 2026)."""
+        return True
 
     def has_dividends(self, symbol: str) -> bool:
         """Alpaca poskytuje jen americké akcie a ETF."""
@@ -308,6 +312,15 @@ class AlpacaProvider(DataProvider):
         parts = await asyncio.gather(*requests)
         return [candle for part in parts for candle in part]
 
+    async def overnight_history(
+        self, symbol: str, timeframe: str, start_ms: int, end_ms: int
+    ) -> list[Candle]:
+        """Noční obchodování na Blue Ocean ATS (feed BOATS); bezplatný účet ho má se zpožděním jako SIP."""
+        available_end = min(end_ms, utc_now_ms() - self.data_delay_ms)
+        if available_end < start_ms:
+            return []
+        return await self._fetch_bars(symbol, timeframe, start_ms, available_end, "boats")
+
     def _poll_history(self, symbol: str, timeframe: str) -> AsyncIterator[StreamItem]:
         """Živé svíčky vyšších timeframů pollingem; bez předplatného rovnou z IEX.
 
@@ -333,7 +346,7 @@ class AlpacaProvider(DataProvider):
         Parametry:
             symbol, timeframe: instrument a timeframe (kanonický název).
             start_ms, end_ms: interval otevření svíček (UTC ms, včetně).
-            feed: "sip" (všechny burzy) nebo "iex" (jen burza IEX).
+            feed: "sip" (všechny burzy), "iex" (jen burza IEX) nebo "boats" (noc na Blue Ocean ATS).
             adjustment: "raw" = neadjustované ceny (bez úprav o splity a
                 dividendy), "dividend" = upravené jen o dividendy.
 

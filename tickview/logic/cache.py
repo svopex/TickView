@@ -11,6 +11,7 @@ from typing import Callable, Optional
 
 from tickview.i18n import tr
 from tickview.logic.volume import VOLUME_TIMEFRAMES, merge_volume, volume_fetch_span
+from tickview.providers.all_hours import AllHoursProvider
 from tickview.providers.base import (
     DAY_MS,
     SPIKE_NEIGHBORS,
@@ -133,7 +134,7 @@ CREATE TABLE IF NOT EXISTS alert_log (
 -- poznámky a štítky obchodů (JSON), souhrn pro seznam sessions (JSON) a
 -- indikátory grafů v session podle pořadí grafu v rozložení (JSON) – oddělené
 -- od živých grafů i od ostatních sessions; trading_session = obchodní seance
--- rth / eth, se kterou se replay počítá
+-- (logic/sessions.py), se kterou se replay počítá
 CREATE TABLE IF NOT EXISTS replay_sessions (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     name        TEXT    NOT NULL,
@@ -209,6 +210,8 @@ _CACHE_DROPS = (
     (5, "yahoo", "timeframe NOT IN ('1D', '1W', '1M', '3M', '6M', '12M')"),
     (6, "alpaca", None),
 )
+# Verze dat databáze (PRAGMA user_version) po všech jednorázových úpravách v _migrate_sync
+_DATA_VERSION = 7
 
 
 def replay_drawing_source(session_id: int) -> str:
@@ -289,7 +292,7 @@ class KlineCache:
             pass
         # Jednorázově (verze schématu 1): svíčky Yahoo uložené dřív se šumem
         # převodu z float32 (23.11000061) očistíme stejně jako nově stažené;
-        # další jednorázové úpravy dat zvyšují PRAGMA user_version
+        # další jednorázové úpravy dat zvyšují _DATA_VERSION
         schema_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
         if schema_version < 1:
             self._conn.create_function("clean_float32_price", 1, clean_float32_price, deterministic=True)
@@ -297,7 +300,6 @@ class KlineCache:
                 "UPDATE klines SET open = clean_float32_price(open), high = clean_float32_price(high), "
                 "low = clean_float32_price(low), close = clean_float32_price(close) WHERE source = 'yahoo'"
             )
-            self._conn.execute("PRAGMA user_version = 1")
         # Jednorázově (verze 2–6): svíčky stažené dřív jinak se zahodí
         # i se záznamy o stažených úsecích a stáhnou se znovu (viz _CACHE_DROPS)
         for version, source, condition in _CACHE_DROPS:
@@ -305,7 +307,15 @@ class KlineCache:
                 where = f"source = ? AND {condition}" if condition else "source = ?"
                 for table in ("klines", "fetched_ranges"):
                     self._conn.execute(f"DELETE FROM {table} WHERE {where}", (source,))
-                self._conn.execute(f"PRAGMA user_version = {version}")
+        # Verze 7: ETH u Alpaca a IBKR ukazovalo i noční seanci burz, teď je to
+        # volba 23h – dosavadní replaye si ji převezmou, aby se jejich výsledky nezměnily
+        if schema_version < 7:
+            self._conn.execute(
+                "UPDATE replay_sessions SET trading_session = '23h' "
+                "WHERE trading_session = 'eth' AND source IN ('alpaca', 'ibkr')"
+            )
+        if schema_version < _DATA_VERSION:
+            self._conn.execute(f"PRAGMA user_version = {_DATA_VERSION}")
         # Bez seznamů (první spuštění nebo databáze s jediným watchlistem):
         # vytvoříme výchozí seznam a převedeme do něj symboly původní tabulky
         if self._conn.execute("SELECT COUNT(*) FROM watchlists").fetchone()[0] == 0:
@@ -1244,7 +1254,7 @@ class KlineCache:
     ) -> int:
         """Založí session replaye s kurzorem na začátku; vrátí její id.
 
-        trading_session = obchodní seance ("rth" / "eth"), se kterou se replay počítá.
+        trading_session = obchodní seance (jedna ze sessions.SESSIONS), se kterou se replay počítá.
         """
         now_ms = utc_now_ms()
 
@@ -1349,6 +1359,12 @@ async def fetch_history(
         cache_only: True = jen z cache, bez sítě (okamžitý náhled grafu
             před stažením nejnovějších svíček).
     """
+    if isinstance(provider, AllHoursProvider):
+        # Seance 24 hours: burzy a noc mají v cache každá svou řadu, sloučí se až tady
+        return await provider.merged_history(
+            lambda part, *span: fetch_history(part, cache, *span, cache_only=cache_only),
+            symbol, timeframe, start_ms, end_ms,
+        )
     source = volume_source(provider, symbol, timeframe)
     # Úloha objemu chyby nevyhazuje (vrací prázdný seznam) – když se svíčky
     # nenačtou, může doběhnout na pozadí bez čekání
