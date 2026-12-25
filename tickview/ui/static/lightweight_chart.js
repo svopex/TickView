@@ -1542,8 +1542,8 @@ window.TickViewChart = (function () {
     }
   }
 
-  // Volby synchronizace rozložení {crosshair, time, date_range} (symbol a
-  // interval synchronizuje Python)
+  // Volby synchronizace rozložení {crosshair, time, date_range} (ostatní
+  // synchronizuje Python)
   function setLayoutSync(id, sync) {
     layoutSync = Object.assign({}, layoutSync, sync || {});
     if (!layoutSync.crosshair) for (const s of state.values()) clearCrosshair(s);

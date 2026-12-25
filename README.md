@@ -23,7 +23,8 @@ grafy vykresluje open-source knihovna Lightweight Charts™ od TradingView
   1s–12M podle zdroje, motiv tmavý / světlý / podle systému, donačítání historie při
   posunu doleva, snímek grafu (Download / Copy image).
 - **Stavová lišta** – volby aktivního grafu: časové pásmo, seance RTH / ETH, ceny upravené
-  o dividendy (ADJ) nebo skutečné (TRD); „Použít na všechny grafy“ je rozšíří na celé rozložení.
+  o dividendy (ADJ) nebo skutečné (TRD); zaškrtnuté „Použít na všechny grafy“ drží volbu
+  stejnou v celém rozložení.
 - **Více grafů** – rozložení 1–16 grafů se synchronizací symbolu, intervalu, crosshairu
   a času; zvětšení aktivního grafu (⌥ / Alt + Enter); pojmenovaná rozložení
   (Save / Open layout, Autosave) s vlastními kresbami.

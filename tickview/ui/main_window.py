@@ -72,6 +72,7 @@ from tickview.indicators.compute import (
 )
 from tickview.indicators.registry import all_indicators, get_indicator, load_errors
 from tickview.logic.layouts import (
+    DEFAULT_VIEW,
     LAYOUT_SECTIONS,
     LAYOUT_SETTINGS_KEY,
     LAYOUTS,
@@ -866,7 +867,7 @@ async def _build_index(
         """Grafy, kterých se změna týká: se synchronizací všechny, jinak jen aktivní.
 
         Parametry:
-            kind: druh synchronizace (klíč Sync in layout: "symbol", "interval").
+            kind: druh synchronizace (klíč layouts.DEFAULT_SYNC: "symbol", "interval", "session"…).
             pane: jen tento graf, bez ohledu na synchronizaci.
         """
         if pane:
@@ -1879,21 +1880,22 @@ async def _build_index(
             button.set_enabled(pane.view_applies(key))
         for key, items in view_items.items():
             mark_active(items, pane.view[key])
-        # Hromadná volba a zvětšení mají smysl jen s více grafy
-        for item in view_all_items:
-            item.set_visibility(len(panes) > 1)
+        # Volba pro všechny grafy a zvětšení mají smysl jen s více grafy
+        for section in view_all_sections:
+            section.set_visibility(len(panes) > 1)
         maximize_button.set_enabled(len(panes) > 1)
         maximize_button.props(f"icon={'close_fullscreen' if state['maximized'] else 'open_in_full'}")
 
-    async def set_view(key: str, value: str, targets: list[ChartPane]) -> None:
-        """Nastaví volbu zobrazení grafům targets, uloží ji v rozložení a přenačte grafy, kterým mění svíčky.
+    async def set_view(key: str, value: str) -> None:
+        """Nastaví volbu zobrazení aktivnímu grafu, se zapnutým „Použít na všechny grafy“ všem.
+
+        Volba se uloží v rozložení a grafy, kterým mění svíčky, se přenačtou.
 
         Parametry:
             key: klíč ChartPane.view ("timezone", "session", "dividends").
             value: nová hodnota.
-            targets: grafy, kterých se změna týká.
         """
-        changed = [pane for pane in targets if pane.set_view(key, value)]
+        changed = [pane for pane in sync_targets(key) if pane.set_view(key, value)]
         refresh_view_buttons()
         await asyncio.gather(*(pane.reload_chart() for pane in changed), save_layout())
 
@@ -3853,7 +3855,7 @@ async def _build_index(
         return _handler
 
     async def set_sync(key: str, value: bool) -> None:
-        """Zapne / vypne synchronizaci rozložení (symbol, interval, crosshair, čas, rozsah)."""
+        """Zapne / vypne synchronizaci rozložení (klíč layouts.DEFAULT_SYNC)."""
         value = bool(value)
         if state["sync"].get(key) == value:
             return
@@ -3861,9 +3863,13 @@ async def _build_index(
         # Crosshair a čas synchronizuje JS (nastavení je společné všem grafům)
         if panes:
             active().chart.set_layout_sync(state["sync"])
+        # Zapnutí synchronizace symbolu, intervalu a zobrazení hned srovná
+        # ostatní grafy podle aktivního grafu (jako v TradingView)
+        if value and key in DEFAULT_VIEW:
+            # Rozložení uloží set_view souběžně s načtením grafů
+            await set_view(key, active().view[key])
+            return
         await save_layout()
-        # Zapnutí synchronizace symbolu / intervalu hned srovná ostatní grafy
-        # podle aktivního grafu (jako v TradingView)
         if value and key == "symbol" and active().key:
             await load_symbol(active().key)
         elif value and key == "interval":
@@ -4457,11 +4463,11 @@ async def _build_index(
                     status_label = ui.label("").classes("statusbar")
                     # Položky nabídek podle klíče ChartPane.view: {klíč: {hodnota: položka}}
                     view_items: dict[str, dict] = {"timezone": {}, "session": {}, "dividends": {}}
-                    view_all_items: list = []
+                    view_all_sections: list = []
 
                     def add_view_item(key: str, value: str, label: str = "") -> ui.menu_item:
-                        # Položka nabídky: volba aktivního grafu
-                        item = ui.menu_item(label, on_click=lambda: set_view(key, value, [active()]))
+                        # Položka nabídky: hodnota volby (kterým grafům platí, rozhodne set_view)
+                        item = ui.menu_item(label, on_click=lambda: set_view(key, value))
                         view_items[key][value] = item
                         return item
 
@@ -4473,23 +4479,22 @@ async def _build_index(
                                 ui.label(value.upper()).classes("view-item-tag")
                             ui.label(description).classes("tpl-recent-desc")
 
-                    def add_view_all_item(key: str) -> None:
-                        # Volba aktivního grafu platí pro celé rozložení
+                    def add_view_sync_check(key: str) -> None:
+                        # Trvalá synchronizace volby mezi grafy (ukládá se s rozložením jako Sync in layout)
                         with ui.element("div") as section:
                             ui.separator()
-                            ui.menu_item(
-                                tr("Použít na všechny grafy"),
-                                on_click=lambda: set_view(key, active().view[key], list(panes)),
-                            )
-                        view_all_items.append(section)
+                            sync_switches[key] = ui.checkbox(
+                                tr("Použít na všechny grafy"), value=state["sync"][key], on_change=make_sync_change(key)
+                            ).classes("view-all-check")
+                        view_all_sections.append(section)
 
                     with ui.button().props("flat dense no-caps").classes("statusbar-btn tz-clock") as timezone_button:
                         ui.label("").classes("tz-clock-text")
                         with ui.menu().props("max-height=70vh").classes("statusbar-menu"):
                             for tz_value, tz_label in [("UTC", "UTC"), ("exchange", "Exchange"), ("local", tr("Místní čas"))]:
                                 add_view_item("timezone", tz_value, tz_label)
-                            # Hromadná volba nahoře – seznam měst je delší než okno
-                            add_view_all_item("timezone")
+                            # Volba pro všechny grafy nahoře – seznam měst je delší než okno
+                            add_view_sync_check("timezone")
                             ui.separator()
                             for tz_value, tz_label in timezone_options():
                                 add_view_item("timezone", tz_value, tr(tz_label))
@@ -4499,7 +4504,7 @@ async def _build_index(
                             ui.label("SESSION").classes("statusbar-menu-header")
                             add_view_item("session", SESSION_RTH, "Regular trading hours")
                             add_view_item("session", SESSION_ETH, "Extended trading hours")
-                            add_view_all_item("session")
+                            add_view_sync_check("session")
                     session_button.tooltip(tr("Obchodní seance grafu"))
                     with ui.button("TRD").props("flat dense no-caps").classes("statusbar-btn") as dividends_button:
                         with ui.menu().classes("statusbar-menu"):
@@ -4512,7 +4517,7 @@ async def _build_index(
                                 DIVIDENDS_TRADED, "As traded",
                                 tr("Ceny bez úprav, výplata se v den ex-data ukáže jako propad."),
                             )
-                            add_view_all_item("dividends")
+                            add_view_sync_check("dividends")
                     dividends_button.tooltip(tr("Úprava cen grafu o dividendy"))
                     maximize_button = (
                         ui.button(icon="open_in_full", on_click=toggle_maximize)

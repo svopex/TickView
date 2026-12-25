@@ -2,6 +2,11 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.16.1
+
+- “Apply to all charts” for the time zone, session and dividends is a checkbox: when on, the choice stays
+  the same in all charts of the layout; when off, each chart keeps its own. It is saved with the layout.
+
 ## 0.16.0
 
 - The time zone and the RTH / ETH session in the status bar belong to the chart (previously to the whole

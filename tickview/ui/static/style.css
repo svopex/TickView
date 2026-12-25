@@ -1252,6 +1252,13 @@
   font-weight: 600;
 }
 
+/* Zaškrtávátko „Použít na všechny grafy“ zarovnané s položkami nabídky */
+.view-all-check {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 16px 0 10px;
+}
+
 /* Zvolená položka nabídky (seance, časové pásmo) */
 .menu-item-active {
   background: rgba(41, 98, 255, 0.18);

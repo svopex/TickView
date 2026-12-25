@@ -72,7 +72,6 @@ SYNC_OPTIONS: dict[str, tuple[str, str]] = {
     "time": ("Time", N_("Posun grafu v čase posune ostatní grafy na stejné místo (pravý okraj).")),
     "date_range": ("Date range", N_("Ostatní grafy převezmou celý viditelný časový rozsah (posun i přiblížení).")),
 }
-DEFAULT_SYNC: dict[str, bool] = {key: False for key in SYNC_OPTIONS}
 
 # Klíč nastavení s konfigurací rozložení (JSON)
 LAYOUT_SETTINGS_KEY = "layout"
@@ -86,6 +85,9 @@ DEFAULT_TIMEFRAME = "1h"
 DEFAULT_VIEW: dict[str, str] = {
     "timezone": DEFAULT_TIMEZONE, "session": SESSION_RTH, "dividends": DIVIDENDS_TRADED,
 }
+# Synchronizace rozložení: volby nabídky Layout setup a volby stavové lišty
+# („Použít na všechny grafy“ v nabídce času, seance a dividend)
+DEFAULT_SYNC: dict[str, bool] = {key: False for key in (*SYNC_OPTIONS, *DEFAULT_VIEW)}
 
 
 def normalize_view(data: dict) -> dict:

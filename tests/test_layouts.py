@@ -21,6 +21,7 @@ from tickview.logic.indicator_templates import (
 )
 from tickview.indicators.compute import new_indicator
 from tickview.logic.layouts import (
+    DEFAULT_SYNC,
     DEFAULT_VIEW,
     LAYOUT_SECTIONS,
     LAYOUTS,
@@ -173,7 +174,8 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(layout["panes"][0]["timeframe"], "5m")
         self.assertEqual(layout["panes"][0]["chart_type"], "line")
         self.assertEqual(layout["panes"][0]["indicators"][0]["kind"], "rsi")
-        self.assertEqual(layout["sync"], {"symbol": False, "interval": False, "crosshair": False, "time": False, "date_range": False})
+        self.assertEqual(layout["sync"], DEFAULT_SYNC)
+        self.assertFalse(any(layout["sync"].values()))
 
     def test_add_volume_indicator(self) -> None:
         # Migrace objemu: Volume na začátek indikátorů grafů, které ho nemají;
@@ -187,7 +189,7 @@ class LayoutTest(unittest.TestCase):
     def test_normalize_layout_fills_and_trims(self) -> None:
         raw = {
             "layout": "4",
-            "sync": {"symbol": 1, "crosshair": True, "bogus": True},
+            "sync": {"symbol": 1, "crosshair": True, "session": True, "bogus": True},
             "active": 7,
             "panes": [
                 {"symbol": "binance:ETHUSDT", "timeframe": "15m", "chart_type": "nope"},
@@ -202,6 +204,9 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(layout["panes"][0]["chart_type"], "candles")
         self.assertTrue(layout["sync"]["symbol"])
         self.assertTrue(layout["sync"]["crosshair"])
+        # „Použít na všechny grafy“ ze stavové lišty je také synchronizace rozložení
+        self.assertTrue(layout["sync"]["session"])
+        self.assertFalse(layout["sync"]["dividends"])
         self.assertNotIn("bogus", layout["sync"])
         # Aktivní graf mimo rozsah = první
         self.assertEqual(layout["active"], 0)

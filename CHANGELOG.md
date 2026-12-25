@@ -2,6 +2,11 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Seznam změn.
 
+## 0.16.1
+
+- „Použít na všechny grafy“ u časového pásma, seance a dividend je zaškrtávátko: zapnuté drží volbu
+  stejnou ve všech grafech rozložení, vypnuté nechá každému grafu vlastní. Ukládá se s rozložením.
+
 ## 0.16.0
 
 - Časové pásmo a seance RTH / ETH ve stavové liště patří ke grafu (dřív platily pro celou stránku)
