@@ -253,6 +253,23 @@ def aggregate_candles(candles: list["Candle"], timeframe: str) -> list["Candle"]
     return merged
 
 
+def daily_to_longer(candles: list["Candle"], timeframe: str) -> list["Candle"]:
+    """Složí denní svíčky do týdenního nebo delšího timeframu (náhled grafu bez sítě).
+
+    Zdroje otevírají den v různou dobu (cTrader večer předchozího dne, Alpaca
+    ráno UTC), čas se proto zaokrouhlí na nejbližší půlnoc UTC, tedy na obchodní
+    den. První období se vynechá – denní svíčky mohou začínat uprostřed něj.
+
+    Parametry:
+        candles: denní svíčky vzestupně podle času.
+        timeframe: kanonický timeframe delší než den.
+    """
+    days = [
+        replace(candle, open_time=fixed_period_start(candle.open_time + DAY_MS // 2, DAY_MS)) for candle in candles
+    ]
+    return aggregate_candles(days, timeframe)[1:]
+
+
 def period_fetch_start(time_ms: int, timeframe: str) -> int:
     """Od kdy stahovat základní svíčky období s časem time_ms (měsíce s rezervou
     na bary otevřené před půlnocí UTC, viz MONTH_BAR_TOLERANCE_MS)."""

@@ -14,7 +14,7 @@ import time
 from nicegui import background_tasks
 
 from tickview.i18n import tr
-from tickview.logic.cache import KlineCache, fetch_history, fetch_recent, replay_drawing_source
+from tickview.logic.cache import KlineCache, cached_daily, fetch_history, fetch_recent, replay_drawing_source
 from tickview.logic.dividends import DIVIDENDS_ADJUSTED, DividendSteps, adjust_candles
 from tickview.logic.layouts import normalize_view
 from tickview.logic.replay import bucket_start, is_finer, merge_into
@@ -36,6 +36,7 @@ from tickview.providers.base import (
     Candle,
     StreamStatus,
     background_requests,
+    daily_to_longer,
     fresh_tail,
     is_closed,
     merge_candle,
@@ -51,6 +52,8 @@ log = logging.getLogger(__name__)
 DEFAULT_BARS = 600
 # Kolik posledních svíček je vidět po načtení grafu
 VISIBLE_BARS = 150
+# Od kolika svíček se místo čekání na zdroj ukáže náhled složený z denních svíček
+MIN_DERIVED_BARS = 20
 # Kolik oken historie se nejvýš stáhne, když první nemá dost svíček (víkend,
 # noc u akcií, RTH před otevřením trhu); každé další je dvojnásobné a starší,
 # pak se historie považuje za vyčerpanou
@@ -99,6 +102,8 @@ class ChartPane:
         self.indicator_session: int | None = None
         # Svíčky v grafu (podklad indikátorů); živý stream je průběžně doplňuje
         self.candles: list[Candle] | None = None
+        # Graf ukazuje svíčky složené z denních (derived_preview), skutečné zdroj ještě nedodal
+        self.derived = False
         # Název a burza zobrazeného instrumentu pro nadpis grafu
         self.symbol_meta: dict | None = None
         self.badge_live: bool | None = None
@@ -436,8 +441,8 @@ class ChartPane:
         Graf se přepočítává častěji než scanner a u zdroje bez streamu má i
         novější svíčky – signál na běžící svíčce by se jinak v tabulce a grafu rozcházel. Graf v replayi
         (minulost), graf s jinou seancí než scanner (ten počítá se všemi
-        svíčkami burz) a graf s cenami upravenými o dividendy (scanner počítá se
-        skutečnými) se nepředávají.
+        svíčkami burz), graf s cenami upravenými o dividendy (scanner počítá se
+        skutečnými) a náhled složený z denních svíček se nepředávají.
 
         Parametry:
             indicators: instance indikátorů, nad kterými se počítalo.
@@ -447,7 +452,7 @@ class ChartPane:
         scanner = getattr(self.page, "scanner", None)
         if scanner is None or self.closed or self.replay_shown or not candles \
                 or not self.provider_id or not self.symbol or self.active_session() is not None \
-                or self.session == SESSION_24H or self.dividend_steps:
+                or self.session == SESSION_24H or self.dividend_steps or self.derived:
             return
         instances = [(spec, signals[spec["id"]]) for spec in indicators if spec["id"] in signals]
         scanner.update_from_chart(self.provider_id, self.symbol, self.timeframe, instances, candles[-1].open_time)
@@ -523,6 +528,9 @@ class ChartPane:
         ze zdroje se pak jen doplní (fresh_tail), nebo – když se data liší –
         vymění celý dataset se zachovaným pohledem. Stream do grafu zapisuje
         až po doplnění, aby se jeho svíčky nekřížily se staženými.
+
+        Týden a delší timeframe, který v cache není, se zatím složí z denních
+        svíček (derived_preview). Po celou dobu graf ukazuje progressbar.
         """
         provider, feed, symbol, timeframe = self.provider, self.feed, self.symbol, self.timeframe
         if feed is None or self.closed:
@@ -535,8 +543,12 @@ class ChartPane:
             await self.reload_replay_chart(seq)
             return
         self.replay_shown = False
+        self.derived = False
         self.set_badge(False)
-        self.status(tr("Načítám {symbol} ({timeframe})…").format(symbol=symbol, timeframe=timeframe))
+        loading_text = tr("Načítám {symbol} ({timeframe})…").format(symbol=symbol, timeframe=timeframe)
+        self.status(loading_text)
+        # Do náhledu nebo stažení dat jsou v grafu svíčky předchozího zobrazení
+        self.chart.set_loading(loading_text, stale=True)
         # Aspoň tolik svíček, kolik je po načtení vidět a kolik potřebují
         # indikátory (zbytek donačte load_older při posunu doleva)
         min_count = self.required_bars()
@@ -545,6 +557,9 @@ class ChartPane:
         history_ready = asyncio.Event()
         fetch_task: asyncio.Task | None = None
         preview_shown = False
+        # Svíčky z cache s cenami pro graf; je-li jich na náhled málo, ukážou se, až když zdroj selže
+        preview: list[Candle] = []
+        drawings: list[dict] = []
         try:
             # Ceny upravené o dividendy: uložené kroky platí hned (zastaralé se obnoví
             # po načtení na pozadí), None = ještě nestažené
@@ -554,7 +569,7 @@ class ChartPane:
             if self.wants_dividends():
                 steps, steps_fresh = await dividends.stored_steps(self.cache, provider, symbol)
             # Náhled z cache a kresby symbolu (obojí bez sítě)
-            preview, drawings = await asyncio.gather(
+            cached, drawings = await asyncio.gather(
                 self.fetch_session_history(
                     feed, symbol, timeframe, end_ms, min_count=min_count, seq=seq, cache_only=True
                 ),
@@ -568,13 +583,25 @@ class ChartPane:
                 self.fetch_session_history(feed, symbol, timeframe, end_ms, min_count=min_count, seq=seq)
             )
             # Bez kroků by náhled ukázal neupravené ceny – počká se na zdroj
-            if len(preview) >= VISIBLE_BARS and steps is not None:
+            if steps is not None:
                 self.dividend_steps = steps
-                preview = self.adjusted(preview, timeframe)
-                # Náhled z cache: svíčky s indikátory, kresby a živý stream hned
-                if not await self.show_initial(seq, preview, drawings, history_ready):
+                preview = self.adjusted(cached, timeframe)
+                if len(preview) >= VISIBLE_BARS:
+                    # Náhled z cache: svíčky s indikátory, kresby a živý stream hned
+                    preview_shown = await self.show_initial(seq, preview, drawings, history_ready)
+                else:
+                    derived = await self.derived_preview(provider, symbol, timeframe)
+                    if seq != self.load_seq:
+                        return
+                    if len(derived) >= MIN_DERIVED_BARS and len(derived) > len(preview):
+                        # Bez streamu: zdroje označují týden různým dnem, jeho svíčka
+                        # by se do složených nezařadila – spustí se až se staženými daty
+                        self.derived = True
+                        preview_shown = await self.show_preview(seq, derived, drawings)
+                if seq != self.load_seq:
                     return
-                preview_shown = True
+                if preview_shown:
+                    self.chart.set_loading(loading_text, stale=False)
             if steps is None:
                 # Poprvé se na dividendy čeká (stahují se souběžně se svíčkami)
                 candles, (steps, steps_error) = await asyncio.gather(
@@ -590,7 +617,14 @@ class ChartPane:
             # Stavová lišta ukazuje ADJ jen s dostupnými dividendami
             self.page.view_changed(self)
             candles = self.adjusted(candles, timeframe)
-            if preview_shown:
+            if self.derived and candles:
+                # Skutečná data nahradí náhled složený z denních svíček, stream začíná až s nimi
+                self.derived = False
+                await self.refresh_candles(seq, candles)
+                if seq != self.load_seq:
+                    return
+                self.start_stream(history_ready)
+            elif preview_shown:
                 await self.refresh_candles(seq, candles)
             elif not candles:
                 self.status(
@@ -615,9 +649,15 @@ class ChartPane:
             self.status(tr("Načtení dat selhalo: {error}").format(error=exc), error=True)
             # Náhled z cache v grafu zůstane (nejnovější svíčky doplní stream)
             if not preview_shown:
-                await self.clear_chart(timeframe)
+                if preview:
+                    await self.show_initial(seq, preview, drawings, history_ready)
+                else:
+                    await self.clear_chart(timeframe)
         finally:
             history_ready.set()
+            if seq == self.load_seq:
+                # Ukazatel novějšího načtení patří tomu načtení
+                self.chart.set_loading(None)
             if fetch_task is not None and not fetch_task.done():
                 # Načtení skončilo dřív (jiný symbol) – výsledek ani chybu
                 # stažení už nikdo nepřevezme
@@ -632,13 +672,31 @@ class ChartPane:
             drawings: kresby symbolu z cache (zobrazí se viditelné na timeframu).
             ready: stream zapisuje svíčky do grafu až po jeho nastavení.
         """
-        if not await self.show_candles(seq, candles):
-            return False
-        await self.reload_drawings(drawings)
-        if seq != self.load_seq:
+        if not await self.show_preview(seq, candles, drawings):
             return False
         self.start_stream(ready)
         return True
+
+    async def show_preview(self, seq: int, candles: list[Candle], drawings: list[dict]) -> bool:
+        """Svíčky s indikátory a kresby bez živého streamu; parametry a výsledek jako show_initial."""
+        if not await self.show_candles(seq, candles):
+            return False
+        await self.reload_drawings(drawings)
+        return seq == self.load_seq
+
+    async def derived_preview(self, provider, symbol: str, timeframe: str) -> list[Candle]:
+        """Svíčky týdenního a delšího timeframu složené z denních v cache (bez sítě), s cenami pro graf.
+
+        Kratší timeframy vrací prázdné – jejich začátky se u zdrojů řídí seancí burzy.
+
+        Parametry:
+            provider, symbol, timeframe: zobrazený instrument (denní svíčky seance nemění).
+        """
+        if TIMEFRAME_MS[timeframe] <= TIMEFRAME_MS["1D"]:
+            return []
+        daily = await cached_daily(provider, self.cache, symbol)
+        # Dividendy se počítají ještě na denních svíčkách, ex-datum může být uprostřed týdne
+        return daily_to_longer(self.adjusted(daily, "1D"), timeframe)
 
     async def show_candles(self, seq: int, candles: list[Candle], keep_view: bool = False) -> bool:
         """Vymění svíčky grafu i s indikátory jedním voláním; False = mezitím začalo jiné načtení.
@@ -722,7 +780,9 @@ class ChartPane:
         self.set_badge(None)
         self.chart.set_legend_status("replay")
         self.chart.set_alert_lines([])
-        self.status(tr("Replay: načítám {symbol} ({timeframe})…").format(symbol=symbol, timeframe=timeframe))
+        loading_text = tr("Replay: načítám {symbol} ({timeframe})…").format(symbol=symbol, timeframe=timeframe)
+        self.status(loading_text)
+        self.chart.set_loading(loading_text, stale=True)
         try:
             history = await self.fetch_session_history(
                 self.feed, symbol, timeframe, cursor, min_count=self.required_bars(), seq=seq
@@ -755,6 +815,9 @@ class ChartPane:
         except Exception as exc:
             if seq == self.load_seq:
                 self.status(tr("Načtení dat replaye selhalo: {error}").format(error=exc), error=True)
+        finally:
+            if seq == self.load_seq:
+                self.chart.set_loading(None)
 
     async def apply_replay_bars(self, bars: list[Candle]) -> int:
         """Promítne nově odkryté základní svíčky do grafu; vrací počet nově začatých svíček grafu.
@@ -855,6 +918,11 @@ class ChartPane:
         provider, symbol, timeframe = self.feed, self.symbol, self.timeframe
         seq = self.load_seq
         if provider is None or before_s is None:
+            return
+        if self.derived:
+            # Krátký náhled si o starší svíčky řekne hned po vykreslení; dodá je stažení
+            # celé historie (reload_chart), zvlášť by se zdroj ptal dvakrát na totéž
+            await self.chart.prepend_candles([], exhausted=False)
             return
         try:
             older = await self.fetch_session_history(

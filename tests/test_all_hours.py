@@ -138,6 +138,16 @@ class AllHoursTest(CacheTestCase):
         result = await fetch_history(self.provider, self.cache, "MSFT", "1h", *self.span)
         self.assertEqual([c.close for c in result], [100.0, 50.0, 101.0, 102.0])
 
+    async def test_night_timeout_keeps_exchange_candles(self) -> None:
+        # Zdroj na noc neodpověděl – graf ukáže aspoň burzy; bez odpovědi na burzy se chyba ohlásí
+        self.main.overnight_history = mock.AsyncMock(side_effect=TimeoutError("noc"))
+        with self.assertLogs("tickview.providers.all_hours", "WARNING"):
+            candles = await fetch_history(self.provider, self.cache, "MSFT", "1h", *self.span)
+        self.assertEqual([c.close for c in candles], [100.0, 101.0, 102.0])
+        self.main.history = mock.AsyncMock(side_effect=TimeoutError("burzy"))
+        with self.assertLogs("tickview.providers.all_hours", "WARNING"), self.assertRaisesRegex(TimeoutError, "burzy"):
+            await self.provider.history("MSFT", "1h", *self.span)
+
     async def test_daytime_needs_no_night_request(self) -> None:
         await self.provider.history("MSFT", "1h", ny_ms("2026-12-21T04:00"), ny_ms("2026-12-21T19:59"))
         await self.provider.history("MSFT", "1h", ny_ms("2026-12-18T20:00"), ny_ms("2026-12-20T19:59"))

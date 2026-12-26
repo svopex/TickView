@@ -1541,6 +1541,20 @@ async def fetch_recent(
     return candles
 
 
+async def cached_daily(provider: DataProvider, cache: KlineCache, symbol: str) -> list[Candle]:
+    """Denní svíčky z posledního souvisle staženého úseku cache, bez sítě (podklad delších timeframů).
+
+    Svíčky mimo něj se vynechají – týden s chybějícími dny by měl chybné ceny.
+
+    Parametry:
+        provider, cache, symbol: co a odkud se čte.
+    """
+    ranges = await cache.fetched_ranges(provider.id, symbol, "1D")
+    if not ranges:
+        return []
+    return await fetch_history(provider, cache, symbol, "1D", *ranges[-1], cache_only=True)
+
+
 async def cached_recent(
     cache: KlineCache, wanted: list[tuple[DataProvider, str, str, int]]
 ) -> list[Optional[list[Candle]]]:

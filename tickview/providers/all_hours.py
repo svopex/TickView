@@ -8,6 +8,7 @@ takže ostatní seance dál pracují jen s daty burz.
 """
 
 import asyncio
+import logging
 from datetime import datetime, time
 from typing import AsyncIterator, Awaitable, Callable
 from zoneinfo import ZoneInfo
@@ -25,6 +26,8 @@ from tickview.providers.base import (
     poll_latest_candles,
     utc_now_ms,
 )
+
+log = logging.getLogger(__name__)
 
 _NEW_YORK = ZoneInfo(US_EXTENDED_SESSION[0])
 # Noc vyplňuje čas mimo rozšířené hodiny; od EXCHANGE_OPEN_HOUR už obchodují i burzy
@@ -146,9 +149,16 @@ class AllHoursProvider(_DerivedProvider):
             # Složená svíčka potřebuje všechny své části, načítají se tedy celá období
             first = period_start(start_ms, timeframe)
             last = max(end_ms, min(period_start(end_ms, timeframe) + step_ms - 1, utc_now_ms()))
-        exchange, night = await asyncio.gather(
-            *(load(source, symbol, base, first, last) for source in (self.main, self.night))
-        )
+
+        async def load_night() -> list[Candle]:
+            # Nedostupná noc nesmí shodit graf se svíčkami burz; doplní ji další načtení
+            try:
+                return await load(self.night, symbol, base, first, last)
+            except TimeoutError as exc:
+                log.warning("Noční svíčky %s %s: %s", symbol, base, exc)
+                return []
+
+        exchange, night = await asyncio.gather(load(self.main, symbol, base, first, last), load_night())
         # Svíčka burz má přednost: konsolidovaná data už obchody mimo burzy obsahují
         candles = merge_candles(night, exchange)
         if base != timeframe:

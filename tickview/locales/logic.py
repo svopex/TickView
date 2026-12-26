@@ -198,6 +198,10 @@ EN = {
     "TWS nezná kontrakt {symbol}.": "TWS does not know the contract {symbol}.",
     "TWS nezná futures {symbol} ({root} na {exchange}).": "TWS does not know the futures {symbol} ({root} on {exchange}).",
     "TWS neodpovídá: {error}": "TWS not responding: {error}",
+    "TWS neodpověděla do {seconds} s.": "TWS did not respond within {seconds} s.",
+    "TWS neodpověděla do {seconds} s – výpadek serveru historie IBKR ({farms}).": (
+        "TWS did not respond within {seconds} s – IBKR historical data server outage ({farms})."
+    ),
     "TWS odmítla průběžné bary (chybí předplatné živých dat?) – data se obnovují v intervalu": (
         "TWS rejected streaming bars (missing live data subscription?) – data is refreshed periodically"
     ),

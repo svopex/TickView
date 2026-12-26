@@ -170,6 +170,16 @@ class LightweightChart(ui.element):
         """Stav dat v nadpisu legendy: "live", "delayed" nebo "none"."""
         self._call("setLegendStatus", status)
 
+    def set_loading(self, text: str | None, stale: bool = False) -> None:
+        """Ukazatel načítání v grafu (progressbar).
+
+        Parametry:
+            text: popisek načítání; None = načítání skončilo, ukazatel zmizí.
+            stale: True = graf ještě ukazuje předchozí symbol nebo timeframe (ztlumí se a
+                uprostřed je popisek), False = svíčky už platí a jen se doplňují ze zdroje.
+        """
+        self._call("setLoading", text, stale)
+
     async def set_keep_tool(self, enabled: bool) -> None:
         """Zapne/vypne režim tužky (nástroj zůstává aktivní i po nakreslení)."""
         self._call("setKeepTool", enabled)

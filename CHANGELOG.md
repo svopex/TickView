@@ -2,6 +2,15 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Historie změn.
 
+## 0.18.0
+
+- Graf při načítání ukazuje progressbar; dokud v něm jsou svíčky předchozího symbolu nebo timeframu, je
+  ztlumený s popiskem, co se načítá.
+- Týdenní a delší timeframe, který ještě není stažený, se ukáže hned složený z uložených denních svíček
+  a po odpovědi zdroje se nahradí skutečnými daty.
+- Když TWS neodpoví (např. výpadek serveru historie IBKR), graf to ohlásí po 20 s i s názvem serveru;
+  dřív čekal až 80 s a pak tvrdil, že data nejsou dostupná.
+
 ## 0.17.0
 
 - Seance ve stavové liště jsou jako v TradingView: Regular (RTH), Extended (ETH), 23 hours (23H – i noční

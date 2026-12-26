@@ -133,6 +133,81 @@
   position: relative;
 }
 
+/* Ukazatel načítání dat (setLoading): pruh u horního okraje grafu, u dat předchozího
+   symbolu nebo timeframu i popisek uprostřed ztlumeného grafu. Prodleva animací
+   zabrání probliknutí, když jsou data hned z cache */
+.chart-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.chart-is-loading > .chart-loading {
+  display: flex;
+  animation: chart-loading-show 0.15s ease-out 0.25s forwards;
+}
+
+.chart-loading-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 4px;
+  background: rgba(41, 98, 255, 0.25);
+}
+
+/* Jezdec pruhu: délka načítání není známá, proto se jen pohybuje zleva doprava */
+.chart-loading-bar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 35%;
+  background: #2962ff;
+  animation: chart-loading-slide 1.2s ease-in-out infinite;
+}
+
+.chart-loading-label {
+  display: none;
+  padding: 8px 16px;
+  border-radius: 6px;
+  background: #2962ff;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.chart-is-stale > .chart-loading > .chart-loading-label {
+  display: block;
+}
+
+/* Svíčky a hodnoty legendy předchozího zobrazení */
+.chart-is-stale > .lwchart-panes,
+.chart-is-stale .legend-ohlc,
+.chart-is-stale .legend-indicators {
+  animation: chart-stale-dim 0.15s ease-out 0.25s forwards;
+}
+
+@keyframes chart-loading-show {
+  to { opacity: 1; }
+}
+
+@keyframes chart-loading-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(286%); }
+}
+
+@keyframes chart-stale-dim {
+  to { opacity: 0.3; }
+}
+
 /* Legenda jako překryv nad grafem (styl TradingView): nadpis tickeru + OHLC,
    objem a řádky indikátorů; myš propouští do grafu kromě řádků indikátorů */
 .lwchart-legend {

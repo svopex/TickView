@@ -9,6 +9,7 @@ klient (např. druhá instance aplikace), zkusí se několik následujících.
 
 import asyncio
 import math
+import re
 import time as time_module
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -75,6 +76,12 @@ NOT_SUBSCRIBED_CODES = frozenset({354, 10089, 10167, 10168})
 # Kolik posledních svíček průběžných barů se stáhne a sleduje (s okolím pro
 # filtr chybných knotů; do grafu jde jen poslední, resp. nové a změněné)
 STREAM_BARS = 15
+# Nejdelší čekání na odpověď historie (sekundy)
+HISTORY_TIMEOUT_S = 20.0
+# Zprávy TWS o stavu serverů historie (HMDS): odpojený / připojený nebo nečinný
+# (připojí se dotazem); název serveru je na konci zprávy za dvojtečkou nebo tečkou
+HMDS_BROKEN_CODE = 2105
+HMDS_OK_CODES = frozenset({2106, 2107})
 # Pauza před novým přihlášením k průběžným barům po chybě odběru (sekundy)
 STREAM_RETRY_S = 5.0
 # Kódy TWS, které odběr průběžných barů neukončí: 165 informační zpráva
@@ -293,6 +300,8 @@ class IbkrProvider(DataProvider):
         # a zámky jejich načítání
         self._future_chains: dict[str, tuple[float, list[FutureLeg]]] = {}
         self._future_chain_locks: dict[str, asyncio.Lock] = {}
+        # Odpojené servery historie podle zpráv TWS (např. "ushmds") – do hlášky o timeoutu
+        self._broken_farms: set[str] = set()
         # Omezovač dotazů kvůli TWS pacing limitům
         self._limiter = RateLimiter(min_interval=0.35)
 
@@ -322,6 +331,9 @@ class IbkrProvider(DataProvider):
         last_error: Optional[BaseException] = None
         for client_id in range(self._client_id, self._client_id + CLIENT_ID_ATTEMPTS):
             ib = IB()
+            # Stav serverů historie posílá TWS už během připojování
+            self._broken_farms.clear()
+            ib.errorEvent += self._track_history_farm
             try:
                 await ib.connectAsync(self._host, self._port, clientId=client_id, timeout=6)
                 # Typ 3 pro celé spojení: s předplatným živé ticky, bez něj
@@ -345,6 +357,22 @@ class IbkrProvider(DataProvider):
                 last=self._client_id + CLIENT_ID_ATTEMPTS - 1, error=repr(last_error),
             )
         ) from last_error
+
+    def _track_history_farm(self, _req_id: int, code: int, message: str, _contract) -> None:
+        """Handler errorEvent: udržuje seznam odpojených serverů historie (HMDS)."""
+        farm = re.split(r"[:.]", message)[-1].strip()
+        if code == HMDS_BROKEN_CODE:
+            self._broken_farms.add(farm)
+        elif code in HMDS_OK_CODES:
+            self._broken_farms.discard(farm)
+
+    def _timeout_message(self, timeout: float) -> str:
+        """Hláška o vypršení dotazu na historii; při výpadku na straně IBKR s názvem serveru."""
+        if self._broken_farms:
+            return tr("TWS neodpověděla do {seconds} s – výpadek serveru historie IBKR ({farms}).").format(
+                seconds=int(timeout), farms=", ".join(sorted(self._broken_farms)),
+            )
+        return tr("TWS neodpověděla do {seconds} s.").format(seconds=int(timeout))
 
     @staticmethod
     def _disconnect_quietly(ib: IB) -> None:
@@ -747,13 +775,14 @@ class IbkrProvider(DataProvider):
         ))
         traded, adjusted = ([c for bar in bars if (c := self._bar_to_candle(bar))] for bars in responses)
         if traded and not adjusted:
-            # Vypršení nebo odmítnutí dotazu vrací ib_async jako prázdný seznam
+            # Odmítnutí dotazu vrací ib_async jako prázdný seznam
             raise RuntimeError(tr("TWS nevrátila ceny {symbol} upravené o dividendy.").format(symbol=symbol))
         return pair_closes(traded, adjusted)
 
     async def _request_bars(
         self, ib: IB, contract: Contract, symbol: str, timeframe: str,
-        end, duration: str, keep_up_to_date: bool = False, what_to_show: Optional[str] = None, timeout: float = 20,
+        end, duration: str, keep_up_to_date: bool = False, what_to_show: Optional[str] = None,
+        timeout: float = HISTORY_TIMEOUT_S,
     ):
         """Požadavek na bary TWS se společnými parametry (vč. mimo hlavní hodiny).
 
@@ -764,12 +793,14 @@ class IbkrProvider(DataProvider):
             duration: délka intervalu ve formátu TWS ("3600 S", "5 D"…).
             keep_up_to_date: True = průběžně aktualizovaný odběr poslední svíčky.
             what_to_show: druh dat TWS; None = podle instrumentu (_what_to_show).
-            timeout: nejdelší čekání na odpověď (sekundy); po něm je výsledek prázdný.
+            timeout: nejdelší čekání na odpověď (sekundy); po něm vyhodí TimeoutError
+                (průběžný odběr místo toho vrátí prázdný seznam).
         """
         await self._limiter.acquire()
         # Kratší timeout: při chybě validace TWS (např. neplatná duration) totiž
         # ib_async čeká na odpověď, která nikdy nepřijde, a UI by zamrzlo
-        return await ib.reqHistoricalDataAsync(
+        started = time_module.monotonic()
+        bars = await ib.reqHistoricalDataAsync(
             contract,
             endDateTime=end,
             durationStr=duration,
@@ -780,6 +811,11 @@ class IbkrProvider(DataProvider):
             keepUpToDate=keep_up_to_date,
             timeout=timeout,
         )
+        # ib_async vrací vypršení jako prázdný seznam – volající by ho považoval za
+        # chybějící historii a zkoušel by další úseky, každý s celým timeoutem
+        if not bars and not keep_up_to_date and time_module.monotonic() - started >= timeout:
+            raise TimeoutError(self._timeout_message(timeout))
+        return bars
 
     @staticmethod
     def _bar_to_candle(bar) -> Optional[Candle]:

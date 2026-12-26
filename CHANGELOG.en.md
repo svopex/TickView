@@ -2,6 +2,15 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.18.0
+
+- The chart shows a progress bar while loading; as long as it still contains candles of the previous symbol
+  or timeframe, it is dimmed with a label saying what is being loaded.
+- A weekly or longer timeframe that has not been downloaded yet appears immediately, built from stored daily
+  candles, and is replaced with the real data once the source responds.
+- When TWS does not respond (e.g. an IBKR historical data server outage), the chart reports it after 20 s
+  including the server name; previously it waited up to 80 s and then claimed no data was available.
+
 ## 0.17.0
 
 - Sessions in the status bar match TradingView: Regular (RTH), Extended (ETH), 23 hours (23H – including the
