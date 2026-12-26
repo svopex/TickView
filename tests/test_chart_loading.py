@@ -1,4 +1,4 @@
-"""Načtení grafu: náhled složený z denních svíček, ukazatel načítání a timeout TWS."""
+"""Načtení grafu: náhled z cache a z denních svíček, timeout a ceny watchlistu z TWS."""
 
 import asyncio
 import unittest
@@ -99,29 +99,30 @@ class PaneLoadingTest(CacheTestCase):
         """Spustí načtení a počká na dotaz zdroje, s preview=True i na vykreslený náhled."""
         task = asyncio.create_task(self.pane.reload_chart())
         async with asyncio.timeout(5):
-            while not self.provider.calls or (preview and len(self.loading_calls()) < 2):
+            while not self.provider.calls or (preview and not self.pane.chart.set_drawings.await_count):
                 await asyncio.sleep(0.01)
         return task
 
-    def loading_calls(self) -> list[tuple]:
-        """Volání ukazatele načítání: [(popisek, stale)]."""
-        return [
-            (call.args[0], call.kwargs.get("stale", False)) for call in self.pane.chart.set_loading.call_args_list
-        ]
+    async def store_weeks(self, count: int) -> list[Candle]:
+        """Uloží do cache count týdenních svíček končících tímto týdnem a vrátí je."""
+        week = TIMEFRAME_MS["1W"]
+        first = period_start(utc_now_ms(), "1W") - (count - 1) * week
+        candles = [Candle(first + index * week, 5, 6, 4, 5, 1.0) for index in range(count)]
+        await self.cache.store("fake", "TSLA", "1W", candles)
+        return candles
 
     async def test_weeks_from_daily_candles_before_source_answers(self) -> None:
         await self.store_daily(420)
         task = await self.start_loading(preview=True)
-        # Zdroj ještě neodpověděl a graf už ukazuje týdny; ukazatel přešel na pruh nahoře
+        # Zdroj ještě neodpověděl a graf už ukazuje týdny
         self.assertGreater(len(self.pane.candles), 50)
         self.assertTrue(all(c.open_time == period_start(c.open_time, "1W") for c in self.pane.candles))
-        self.assertEqual([stale for _text, stale in self.loading_calls()], [True, False])
         self.pane.start_stream.assert_not_called()
         # O starší svíčky se zdroj zvlášť neptá
         await self.pane.load_older(self.pane.candles[0].open_time // 1000)
         self.pane.chart.prepend_candles.assert_awaited_once_with([], exhausted=False)
         self.assertEqual(self.provider.calls, 1)
-        # Skutečná data náhled nahradí, spustí se stream a ukazatel zmizí
+        # Skutečná data náhled nahradí a spustí se stream
         week = TIMEFRAME_MS["1W"]
         last = period_start(utc_now_ms(), "1W") - week + 4 * DAY_MS
         self.provider.result = [Candle(last - index * week, 5, 6, 4, 5, 1.0) for index in range(200, -1, -1)]
@@ -130,7 +131,6 @@ class PaneLoadingTest(CacheTestCase):
         self.assertEqual(len(self.pane.candles), 201)
         self.assertFalse(self.pane.derived)
         self.pane.start_stream.assert_called_once()
-        self.assertEqual(self.loading_calls()[-1], (None, False))
 
     async def test_source_failure_keeps_derived_preview(self) -> None:
         await self.store_daily(420)
@@ -140,33 +140,46 @@ class PaneLoadingTest(CacheTestCase):
         self.assertGreater(len(self.pane.candles), 50)
         self.assertTrue(self.messages[-1][1])
         self.assertIn("bez odpovědi", self.messages[-1][0])
-        self.assertEqual(self.loading_calls()[-1], (None, False))
 
-    async def test_source_failure_shows_few_cached_candles(self) -> None:
-        # Málo svíček na náhled – ukážou se, až když zdroj selže
-        week = TIMEFRAME_MS["1W"]
-        first = period_start(utc_now_ms(), "1W") - 12 * week
-        await self.cache.store("fake", "TSLA", "1W", [Candle(first + i * week, 5, 6, 4, 5, 1.0) for i in range(12)])
+    async def test_few_cached_candles_are_shown_at_once(self) -> None:
+        # Mladý symbol má jen pár týdnů – na zdroj se s nimi nečeká
+        weeks = await self.store_weeks(5)
+        task = await self.start_loading(preview=True)
+        self.assertEqual(self.pane.candles, weeks)
+        self.pane.start_stream.assert_called_once()
+        # Starší svíčky dodá běžící stažení, zdroj se zvlášť neptá
+        await self.pane.load_older(weeks[0].open_time // 1000)
+        self.pane.chart.prepend_candles.assert_awaited_once_with([], exhausted=False)
+        self.assertEqual(self.provider.calls, 1)
+        # Po výpadku zdroje náhled zůstane a starší svíčky jde zase žádat
         self.provider.result = TimeoutError("bez odpovědi")
-        task = await self.start_loading()
-        self.assertIsNone(self.pane.candles)
         self.provider.release.set()
         await task
-        self.assertEqual(len(self.pane.candles), 12)
+        self.assertEqual(self.pane.candles, weeks)
+        self.assertTrue(self.messages[-1][1])
+        self.assertFalse(self.pane.loading)
 
-    async def test_newer_loading_keeps_its_indicator(self) -> None:
-        # Přepnutí během načítání: dokončení staršího nesmí schovat ukazatel novějšího
-        first = await self.start_loading()
-        self.pane.timeframe = "1D"
-        second = asyncio.create_task(self.pane.reload_chart())
-        async with asyncio.timeout(5):
-            while self.provider.calls < 2:
-                await asyncio.sleep(0.01)
-        self.provider.result = daily(200, utc_now_ms() // DAY_MS - 1)
-        calls = self.loading_calls()
+    async def test_prefetch_starts_after_successful_loading(self) -> None:
+        self.pane.page.prefetch = mock.Mock()
         self.provider.release.set()
-        await asyncio.gather(first, second)
-        self.assertEqual(self.loading_calls()[len(calls):], [(None, False)])
+        self.provider.result = TimeoutError("bez odpovědi")
+        await self.pane.reload_chart()
+        self.pane.page.prefetch.assert_not_called()
+        self.provider.result = await self.store_weeks(200)
+        await self.pane.reload_chart()
+        self.pane.page.prefetch.assert_called_once_with(self.pane)
+
+    async def test_replay_clears_interrupted_loading(self) -> None:
+        # Replay spuštěný během načítání: příznaky živého grafu nesmí zablokovat starší svíčky
+        await self.store_daily(420)
+        task = await self.start_loading(preview=True)
+        self.pane.page.replay = SimpleNamespace(trading_session=self.pane.session, session_id=None)
+        self.pane.replay_covers = lambda: True
+        self.pane.reload_replay_chart = mock.AsyncMock()
+        await self.pane.reload_chart()
+        self.assertFalse(self.pane.derived or self.pane.loading)
+        self.provider.release.set()
+        await task
 
     async def test_daily_candles_behind_gap_are_ignored(self) -> None:
         await self.store_daily(30)
@@ -221,6 +234,35 @@ class TwsTimeoutTest(unittest.IsolatedAsyncioTestCase):
     async def test_stream_subscription_is_not_failed(self) -> None:
         # Odmítnutý průběžný odběr řeší stream sám (přejde na dotazování)
         self.assertEqual(await self.request(20.0, keep_up_to_date=True), [])
+
+
+class TwsTickersTest(unittest.IsolatedAsyncioTestCase):
+    """Ceny watchlistu z TWS: souběžné dotazy, chyba jednoho symbolu neblokuje ostatní."""
+
+    def setUp(self) -> None:
+        self.provider = IbkrProvider()
+        self.provider._ensure_connected = mock.AsyncMock()
+        self.provider._qualified = mock.AsyncMock()
+
+    async def test_symbols_are_requested_at_once(self) -> None:
+        waiting = asyncio.Barrier(3)
+
+        async def request(_ib, _contract, symbol, *_args):
+            # Dotazy po jednom by se na bariéře nikdy nesešly
+            await waiting.wait()
+            if symbol == "BAD":
+                raise TimeoutError("bez odpovědi")
+            return [SimpleNamespace(close=100.0), SimpleNamespace(close=110.0)]
+
+        self.provider._request_bars = mock.AsyncMock(side_effect=request)
+        async with asyncio.timeout(5):
+            quotes = await self.provider.tickers(["TSLA", "BAD", "AMD"])
+        self.assertEqual(sorted(quotes), ["AMD", "TSLA"])
+        self.assertEqual(quotes["TSLA"]["price"], 110.0)
+        self.assertAlmostEqual(quotes["TSLA"]["change_pct"], 10.0)
+        # Neúspěch se pamatuje stejně jako cena, TWS se hned znovu neptá
+        self.assertEqual(await self.provider.tickers(["TSLA", "BAD", "AMD"]), quotes)
+        self.assertEqual(self.provider._request_bars.await_count, 3)
 
 
 if __name__ == "__main__":

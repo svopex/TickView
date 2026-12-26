@@ -200,6 +200,7 @@ EN = {
     "Čára a štítek aktuální ceny na cenové ose": "Last price line and label on the price scale",
     # Watchlist a seznamy symbolů
     "Ceny watchlistu ({source}) nedostupné: {error}": "Watchlist prices ({source}) unavailable: {error}",
+    "Poslední známá cena ({time})": "Last known price ({time})",
     "Nový seznam…": "New list…",
     "Přejmenovat…": "Rename…",
     "Vytvořit kopii…": "Make a copy…",

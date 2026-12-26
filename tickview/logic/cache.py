@@ -8,6 +8,7 @@ import json
 import logging
 import sqlite3
 from typing import Callable, Optional
+from weakref import WeakValueDictionary
 
 from tickview.i18n import tr
 from tickview.logic.volume import VOLUME_TIMEFRAMES, merge_volume, volume_fetch_span
@@ -226,8 +227,14 @@ class KlineCache:
         self._db_path = str(db_path)
         self._conn: Optional[sqlite3.Connection] = None
         self._lock = asyncio.Lock()
+        # Zámky stahování řad (download_lock); nepoužívaný zámek sám zmizí
+        self._download_locks: WeakValueDictionary[tuple[str, str, str], asyncio.Lock] = WeakValueDictionary()
         # True = init() databázi teprve založil (první spuštění po instalaci)
         self.created = False
+
+    def download_lock(self, source: str, symbol: str, timeframe: str) -> asyncio.Lock:
+        """Zámek stahování jedné řady svíček: kdo chce totéž, počká a stáhne jen to, co v cache ještě chybí."""
+        return self._download_locks.setdefault((source, symbol, timeframe), asyncio.Lock())
 
     async def init(self) -> None:
         """Otevře databázi a vytvoří schéma (volá se při startu aplikace)."""
@@ -1397,21 +1404,23 @@ async def _history_candles(
     now_ms = utc_now_ms()
     # Rozpracované svíčky ze sítě – jen do výsledku, ne do cache
     open_candles: list[Candle] = []
-    # Režim jen z cache chybějící úseky nestahuje
+    # Režim jen z cache chybějící úseky nestahuje. Zámek: graf přepnutý na řadu, kterou
+    # právě stahuje někdo jiný (přednačítání, druhý graf), se zdroje neptá na totéž znovu
     if not cache_only:
-        ranges = await cache.fetched_ranges(provider.id, symbol, timeframe)
-        # Jak staré svíčky už zdroj určitě zapsal
-        settle_ms = step_ms + provider.data_delay_ms
-        for missing_start, missing_end in uncovered_ranges(start_ms, end_ms, ranges, step_ms):
-            candles = await provider.history(symbol, timeframe, missing_start, missing_end)
-            closed = [c for c in candles if is_closed(c, step_ms, now_ms)]
-            open_candles += [c for c in candles if not is_closed(c, step_ms, now_ms)]
-            await cache.store(provider.id, symbol, timeframe, closed)
-            # Prázdná odpověď platí jen u zdroje, který chyby vyhazuje, a u části starší
-            # než den (díra přes víkend) – poslední svíčky může zapsat se zpožděním
-            verified_end = min(missing_end, now_ms - (settle_ms if candles else max(settle_ms, DAY_MS)))
-            if (candles or provider.empty_history_final) and verified_end >= missing_start:
-                await cache.add_fetched_range(provider.id, symbol, timeframe, missing_start, verified_end)
+        async with cache.download_lock(provider.id, symbol, timeframe):
+            ranges = await cache.fetched_ranges(provider.id, symbol, timeframe)
+            # Jak staré svíčky už zdroj určitě zapsal
+            settle_ms = step_ms + provider.data_delay_ms
+            for missing_start, missing_end in uncovered_ranges(start_ms, end_ms, ranges, step_ms):
+                candles = await provider.history(symbol, timeframe, missing_start, missing_end)
+                closed = [c for c in candles if is_closed(c, step_ms, now_ms)]
+                open_candles += [c for c in candles if not is_closed(c, step_ms, now_ms)]
+                await cache.store(provider.id, symbol, timeframe, closed)
+                # Prázdná odpověď platí jen u zdroje, který chyby vyhazuje, a u části starší
+                # než den (díra přes víkend) – poslední svíčky může zapsat se zpožděním
+                verified_end = min(missing_end, now_ms - (settle_ms if candles else max(settle_ms, DAY_MS)))
+                if (candles or provider.empty_history_final) and verified_end >= missing_start:
+                    await cache.add_fetched_range(provider.id, symbol, timeframe, missing_start, verified_end)
     result = await cache.load(provider.id, symbol, timeframe, start_ms, end_ms)
     if open_candles:
         # Rozpracované svíčky z požadovaného intervalu doplníme do výsledku

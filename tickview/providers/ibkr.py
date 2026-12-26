@@ -8,6 +8,7 @@ klient (např. druhá instance aplikace), zkusí se několik následujících.
 """
 
 import asyncio
+import logging
 import math
 import re
 import time as time_module
@@ -49,6 +50,8 @@ from tickview.providers.ibkr_futures import (
 )
 from tickview.providers.ibkr_stocks import listing_symbol, stock_listing
 
+log = logging.getLogger(__name__)
+
 # Výchozí napojení na TWS (demo): host, port a clientId
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7497
@@ -63,6 +66,9 @@ DIVIDEND_HISTORY = "30 Y"
 DIVIDEND_TIMEOUT_S = 80.0
 # Jak často se obnovují ceny watchlistu (throttle kvůli TWS pacing)
 TICKER_TTL_S = 30.0
+# Kolik dotazů na ceny watchlistu smí najednou čekat na TWS (při výpadku visí každý až
+# HISTORY_TIMEOUT_S a ubíral by TWS místo pro grafy)
+TICKER_CONCURRENCY = 4
 
 # Typy tržních dat TWS (reqMarketDataType / Ticker.marketDataType)
 MARKET_DATA_DELAYED = 3
@@ -289,8 +295,9 @@ class IbkrProvider(DataProvider):
         self._last_fail = 0.0
         # Názvy a burzy instrumentů pro nadpis grafu (symbol -> info)
         self._describe_cache: dict[str, dict] = {}
-        # Cache cen pro watchlist (symbol -> (čas, data))
-        self._ticker_cache: dict[str, tuple[float, dict]] = {}
+        # Cache cen pro watchlist (symbol -> (čas, data nebo None po neúspěchu))
+        self._ticker_cache: dict[str, tuple[float, Optional[dict]]] = {}
+        self._ticker_slots = asyncio.Semaphore(TICKER_CONCURRENCY)
         # Zda TWS posílá pro kontrakt živá data (conId -> bool); předplatné se
         # za běhu nemění, sonda se tak dělá jen jednou za kontrakt
         self._live_cache: dict[int, bool] = {}
@@ -1040,37 +1047,29 @@ class IbkrProvider(DataProvider):
             pass
 
     async def tickers(self, symbols: list[str]) -> dict[str, dict]:
-        """Vrátí poslední cenu a denní změnu (%) z posledních dvou denních barů."""
-        result: dict[str, dict] = {}
-        now = time_module.monotonic()
-        for symbol in symbols:
-            cached = self._ticker_cache.get(symbol)
-            if cached and now - cached[0] < TICKER_TTL_S:
-                result[symbol] = cached[1]
-                continue
-            try:
-                ib = await self._ensure_connected()
-                contract = await self._qualified(ib, symbol)
-                bars = await ib.reqHistoricalDataAsync(
-                    contract,
-                    endDateTime="",
-                    durationStr="3 D",
-                    barSizeSetting="1 day",
-                    whatToShow=self._what_to_show(symbol),
-                    useRTH=False,
-                    formatDate=2,
-                )
-                # Poslední dva použitelné denní bary (dnes + předchozí den)
-                closes = [float(bar.close) for bar in bars if math.isfinite(bar.close)]
-                if len(closes) >= 2:
-                    last, previous = closes[-1], closes[-2]
-                    quote = {
-                        "price": last,
-                        "change_pct": (last / previous - 1.0) * 100.0 if previous else 0.0,
-                    }
-                    self._ticker_cache[symbol] = (now, quote)
-                    result[symbol] = quote
-            except Exception:
-                # Výpadek TWS u jednoho symbolu nesmí zablokovat ostatní
-                continue
-        return result
+        """Vrátí poslední cenu a denní změnu (%) z posledních dvou denních barů (dotazy běží souběžně)."""
+        quotes = await asyncio.gather(*(self._ticker(symbol) for symbol in symbols))
+        return {symbol: quote for symbol, quote in zip(symbols, quotes) if quote is not None}
+
+    async def _ticker(self, symbol: str) -> Optional[dict]:
+        """Cena symbolu pro tickers (TICKER_TTL_S v paměti); None = TWS ji nedodala."""
+        cached = self._ticker_cache.get(symbol)
+        if cached and time_module.monotonic() - cached[0] < TICKER_TTL_S:
+            return cached[1]
+        quote = None
+        try:
+            ib = await self._ensure_connected()
+            contract = await self._qualified(ib, symbol)
+            async with self._ticker_slots:
+                bars = await self._request_bars(ib, contract, symbol, "1D", "", "3 D")
+            # Poslední dva použitelné denní bary (dnes + předchozí den)
+            closes = [float(bar.close) for bar in bars if math.isfinite(bar.close)]
+            if len(closes) >= 2:
+                last, previous = closes[-1], closes[-2]
+                quote = {"price": last, "change_pct": (last / previous - 1.0) * 100.0 if previous else 0.0}
+        except Exception as exc:
+            # Výpadek TWS u jednoho symbolu nesmí zablokovat ostatní
+            log.info("Cena %s: %s", symbol, exc)
+        # I neúspěch se chvíli pamatuje, aby se nedostupná TWS nezahlcovala dotazy
+        self._ticker_cache[symbol] = (time_module.monotonic(), quote)
+        return quote

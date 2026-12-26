@@ -2,6 +2,17 @@
 
 TickView changes by version, newest first. In the app: About → Changelog.
 
+## 0.19.0
+
+- Switching timeframes and symbols is almost instant: once a chart loads, the other favourite timeframes and
+  the watchlist symbols are downloaded in the background, and stored candles appear at once even if there are
+  only a few of them (young symbols).
+- The watchlist shows the last known prices immediately and fetches new ones from each source separately, so a
+  slow TWS does not hold up the others; a price not confirmed by its source for over 5 minutes is dimmed and
+  shows its time on hover.
+- The progress bar, the line at the top and the dimming of the chart while loading are gone; progress is shown
+  only in the status bar.
+
 ## 0.18.0
 
 - The chart shows a progress bar while loading; as long as it still contains candles of the previous symbol

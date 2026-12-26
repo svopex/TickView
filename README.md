@@ -34,7 +34,8 @@ grafy vykresluje open-source knihovna Lightweight Charts™ od TradingView
 - **Kreslení** – nástroje jako v TradingView (čáry, kanály, Fibonacci, pitchfork, obdélník,
   štětec, text a anotace psané v grafu – poznámka, štítek, špendlík, tabulka…, emoji po kategoriích, Long / Short position, FRVP, měřič, přiblížení oblasti)
   klikem i tažením, magnet, šablony, Settings s náhledem, viditelnost podle timeframu, Cmd/Ctrl+Z.
-- **Watchlist** – více seznamů, sekce, barevné vlaječky, řazení, živé ceny.
+- **Watchlist** – více seznamů, sekce, barevné vlaječky, řazení, živé ceny
+  (ztlumená = poslední známá, zdroj ji přes 5 minut nepotvrdil).
 - **Alerty** – na cenu, čáru kresby nebo signál indikátoru; Telegram, webhook,
   toast a zvuk (poslední Webhook URL se předvyplní u dalšího alertu); vyhodnocuje
   je server i bez otevřené stránky.
@@ -71,8 +72,9 @@ Aplikace běží na http://localhost:8095. Parametry (předávají je i skripty)
 
 Cache svíček, kresby, alerty a nastavení jsou v `data/tickview.db` (SQLite,
 jinou složku určí `TICKVIEW_DATA_DIR`); symbol z cache se ukáže hned (chybějící týdny
-a měsíce se zatím složí z denních svíček) a nejnovější svíčky se doplní ze zdroje; načítání
-ukazuje progressbar v grafu. API klíče jsou v `config.yaml` (necommituje se, šablona
+a měsíce se zatím složí z denních svíček) a nejnovější svíčky se doplní ze zdroje. Po načtení
+grafu se na pozadí stáhnou i ostatní oblíbené timeframy a symboly watchlistu, takže přepnutí
+na ně nečeká na síť. API klíče jsou v `config.yaml` (necommituje se, šablona
 `config.example.yaml`); upravit je lze i v aplikaci přes ozubené kolečko → Settings.
 
 ## Zdroje dat
@@ -136,7 +138,8 @@ popisu nebo převodem ze `source/` vytvoří v Claude Code skill `new-custom-ind
 - `tickview/logic/` – logika bez UI: cache SQLite, alerty, scanner, replay,
   COT, objem, styly a šablony, watchlisty, rozložení, seance
 - `tickview/services/` – služby na pozadí: alerty, scanner, replay,
-  připomínky, notifikace (Telegram, webhook), COT a objem
+  připomínky, notifikace (Telegram, webhook), COT a objem, ceny watchlistu,
+  přednačítání historie
 - `tickview/indicators/` – rozhraní (`api.py`), vestavěné (`builtin.py`), COT,
   registr a výpočet; vlastní indikátory v `custom/`
 - `tickview/ui/` – NiceGUI stránka (`main_window.py`), graf (`chart_pane.py`,

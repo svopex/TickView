@@ -650,17 +650,6 @@ window.TickViewChart = (function () {
     s.legendEls.status.title = STATUS_TITLES[value];
   }
 
-  // Ukazatel načítání dat; text = popisek, null = načteno. stale = graf ještě
-  // ukazuje svíčky předchozího symbolu nebo timeframu: ztlumí se a uprostřed je
-  // popisek, jinak běží jen pruh nahoře. Vzhled i prodleva jsou ve style.css
-  function setLoading(id, text, stale) {
-    const s = state.get(id);
-    if (!s) return;
-    if (text) s.loadingLabel.textContent = text;
-    s.container.classList.toggle('chart-is-loading', !!text);
-    s.container.classList.toggle('chart-is-stale', !!text && !!stale);
-  }
-
   // ---------- legenda indikátorů (řádky s hodnotami a ovládáním) ----------
 
   // Vytvoří řádek indikátoru: název, hodnoty sérií a tlačítka (oko,
@@ -860,14 +849,6 @@ window.TickViewChart = (function () {
     panes.className = 'lwchart-panes';
     container.appendChild(panes);
 
-    // Ukazatel načítání: pruh u horního okraje a popisek uprostřed (setLoading)
-    const loading = el('div', 'chart-loading');
-    loading.setAttribute('role', 'progressbar');
-    loading.appendChild(el('div', 'chart-loading-bar'));
-    const loadingLabel = el('div', 'chart-loading-label');
-    loading.appendChild(loadingLabel);
-    container.appendChild(loading);
-
     const mainHost = document.createElement('div');
     mainHost.className = 'lwchart-host';
     panes.appendChild(mainHost);
@@ -903,7 +884,6 @@ window.TickViewChart = (function () {
       mainPoints: [],
       chartType: options.chartType || 'candles',
       legend,
-      loadingLabel,
       container,
       panes,
       mainHost,
@@ -7306,7 +7286,6 @@ window.TickViewChart = (function () {
     setTimezone: setTimezone,
     setSymbolInfo: setSymbolInfo,
     setLegendStatus: setLegendStatus,
-    setLoading: setLoading,
     setDrawingMode: setDrawingMode,
     setDrawings: setDrawings,
     previewDrawing: previewDrawing,

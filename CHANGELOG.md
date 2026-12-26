@@ -2,6 +2,14 @@
 
 Změny TickView podle verzí, nejnovější nahoře. V aplikaci: O aplikaci → Historie změn.
 
+## 0.19.0
+
+- Přepnutí timeframu a symbolu je téměř okamžité: po načtení grafu se na pozadí stáhnou i ostatní oblíbené
+  timeframy a symboly watchlistu a uložené svíčky se ukážou hned, i když je jich jen pár (mladé symboly).
+- Watchlist ukáže hned poslední známé ceny a nové stahuje z každého zdroje zvlášť, pomalá TWS nezdrží ostatní;
+  cena, kterou zdroj přes 5 minut nepotvrdil, je ztlumená a po najetí myší ukáže svůj čas.
+- Progressbar, pruh nahoře a ztlumení grafu při načítání jsou pryč; průběh ukazuje jen stavová lišta.
+
 ## 0.18.0
 
 - Graf při načítání ukazuje progressbar; dokud v něm jsou svíčky předchozího symbolu nebo timeframu, je

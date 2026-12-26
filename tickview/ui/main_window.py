@@ -165,14 +165,16 @@ from tickview.logic.styles import (
 )
 from tickview.logic.dividends import DIVIDENDS_ADJUSTED, DIVIDENDS_TRADED
 from tickview.logic.replay import DEFAULT_REWIND_MODE, REWIND_MODES
-from tickview.logic.sessions import SESSION_LABELS, timezone_options
+from tickview.logic.sessions import SESSION_LABELS, effective_session, timezone_options
 from tickview.providers import ALL_PROVIDER_IDS, PROVIDERS, get_provider, provider_code, provider_symbol
 from tickview.providers.alpaca import DEFAULT_ENDPOINT as ALPACA_DEFAULT_ENDPOINT
 from tickview.providers.ctrader import CTraderProvider
-from tickview.providers.base import SymbolInfo, background_requests, utc_now_ms
+from tickview.providers.base import SymbolInfo, utc_now_ms
 from tickview.providers.ibkr import DEFAULT_HOST as IBKR_DEFAULT_HOST
 from tickview.providers.ibkr import IbkrProvider, connection_settings
 from tickview.services.alerts import AlertEngine
+from tickview.services.prefetch import ChartView, HistoryPrefetch
+from tickview.services.quotes import QuoteBoard, is_stale
 from tickview.services.reminders import ReminderService
 from tickview.services.scanner import ScannerService
 from tickview.services.notify import find_telegram_chat_id, send_telegram, telegram_configured, telegram_settings
@@ -189,7 +191,7 @@ from tickview.ui.icons import ICONS, svg
 from tickview.ui.param_form import ParamForm
 from tickview.ui.plot_style_fields import PlotStyleFields
 from tickview.ui.reminders_dialog import RemindersDialog
-from tickview.ui.replay_panel import ReplayUI
+from tickview.ui.replay_panel import ReplayUI, display_time
 from tickview.ui.templates import (
     TemplateMenu,
     delete_named_template,
@@ -304,7 +306,10 @@ RIGHT_PANELS = ("watchlist", "alerts", "replay", "")
 WATCHLIST_SORT_ICONS = ("arrow_upward", "arrow_downward")
 
 
-def register(cache: KlineCache, alert_engine: AlertEngine, scanner: ScannerService, reminders: ReminderService) -> None:
+def register(
+    cache: KlineCache, alert_engine: AlertEngine, scanner: ScannerService, reminders: ReminderService,
+    quotes: QuoteBoard, prefetch: HistoryPrefetch,
+) -> None:
     """Registruje hlavní stránku aplikace (volá se z main.py).
 
     Parametry:
@@ -312,15 +317,18 @@ def register(cache: KlineCache, alert_engine: AlertEngine, scanner: ScannerServi
         alert_engine: vyhodnocování alertů na pozadí (stránka se k němu přihlásí).
         scanner: scanner signálů na pozadí (tabulka v grafu s indikátorem se vstupy scanneru).
         reminders: časové připomínky na pozadí (dialog v panelu Alerty).
+        quotes: poslední známé ceny symbolů watchlistu.
+        prefetch: přednačítání historie dalších timeframů a symbolů.
     """
 
     @ui.page("/")
     async def index() -> None:
-        await _build_index(cache, alert_engine, scanner, reminders)
+        await _build_index(cache, alert_engine, scanner, reminders, quotes, prefetch)
 
 
 async def _build_index(
-    cache: KlineCache, alert_engine: AlertEngine, scanner: ScannerService, reminders: ReminderService
+    cache: KlineCache, alert_engine: AlertEngine, scanner: ScannerService, reminders: ReminderService,
+    quotes: QuoteBoard, prefetch: HistoryPrefetch,
 ) -> None:
     # Jazyk rozhraní z nastavení – platí pro vše, co se na stránce vykreslí
     language = await load_language(cache)
@@ -502,6 +510,7 @@ async def _build_index(
         view_changed=lambda pane: refresh_view_buttons() if pane is active() else None,
         # Scanner: graf mu předává signály svého symbolu (řádek tabulky odpovídá grafu)
         scanner=scanner,
+        prefetch=lambda pane: prefetch_history(pane),
         pane_slot=panes.index,
         # Id aktivního uloženého rozložení – kresby patří k symbolu v rámci rozložení
         drawing_layout=lambda: active_saved_layout(state["saved_layouts"])["id"],
@@ -2125,37 +2134,45 @@ async def _build_index(
             return f"{price:,.4f}"
         return f"{price:.8f}".rstrip("0").rstrip(".")
 
-    async def refresh_watchlist_prices() -> None:
-        # Aktualizuje ceny a denní změny v řádcích watchlistu (per zdroj 1 dotaz)
+    def paint_watchlist_prices() -> None:
+        """Ukáže v řádcích watchlistu poslední známé ceny; dlouho nepotvrzené ztlumí."""
+        now_ms = utc_now_ms()
+        for key, row in watch_rows.items():
+            quote = quotes.quotes.get(key)
+            # Symbol zatím bez ceny, nebo stránka mezitím skončila
+            if quote is None or row["row"].is_deleted:
+                continue
+            up = quote["change_pct"] >= 0
+            row["price"].text = _format_price(quote["price"])
+            row["change"].text = f"{quote['change_pct']:+.2f} %"
+            row["change"].classes(add="up" if up else "down", remove="down" if up else "up")
+            stale = is_stale(quote, now_ms)
+            row["row"].classes(add="stale" if stale else "", remove="" if stale else "stale")
+            title = tr("Poslední známá cena ({time})").format(time=display_time(quote["at"])) if stale else ""
+            # Na rozdíl od textu a tříd se atribut posílá do prohlížeče i beze změny
+            if row["row"].props.get("title", "") != title:
+                row["row"].props["title"] = title
+
+    async def refresh_provider_prices(provider_id: str, symbols: list[str]) -> None:
+        # Nové ceny jednoho zdroje; při chybě zůstanou poslední známé
+        try:
+            await quotes.refresh(get_provider(provider_id), symbols)
+        except Exception as exc:
+            if not status_label.is_deleted:
+                message = tr("Ceny watchlistu ({source}) nedostupné: {error}")
+                show_status(message.format(source=provider_id, error=exc), error=True)
+            return
+        paint_watchlist_prices()
+
+    def refresh_watchlist_prices() -> None:
+        """Poslední známé ceny ukáže hned, nové stahuje každý zdroj zvlášť (pomalý nezdrží ostatní)."""
+        paint_watchlist_prices()
         by_provider: dict[str, list[str]] = {}
         for key in watch_rows:
             provider_id, _, symbol = key.partition(":")
             by_provider.setdefault(provider_id, []).append(symbol)
         for provider_id, symbols in by_provider.items():
-            try:
-                provider = get_provider(provider_id)
-                # Pravidelná obnova cen na pozadí ustoupí dotazům grafu (cTrader
-                # dělá denní historii pro každý symbol přes stejný omezovač)
-                with background_requests():
-                    tickers = await provider.tickers(symbols)
-            except Exception as exc:
-                show_status(tr("Ceny watchlistu ({source}) nedostupné: {error}").format(source=provider_id, error=exc), error=True)
-                continue
-            for symbol in symbols:
-                quote = tickers.get(symbol)
-                if not quote:
-                    continue
-                row = watch_rows.get(f"{provider_id}:{symbol}")
-                if not row:
-                    continue
-                with row["price"]:
-                    row["price"].text = _format_price(quote["price"])
-                with row["change"]:
-                    row["change"].text = f"{quote['change_pct']:+.2f} %"
-                    row["change"].classes(
-                        add="up" if quote["change_pct"] >= 0 else "down",
-                        remove="down" if quote["change_pct"] >= 0 else "up",
-                    )
+            background_tasks.create(refresh_provider_prices(provider_id, symbols))
 
     def make_watch_click(key: str):
         async def _handler(_event):
@@ -2336,7 +2353,7 @@ async def _build_index(
                 else:
                     render_section_head(state["watchlist_sections"][value])
         refresh_watchlist_active()
-        await refresh_watchlist_prices()
+        refresh_watchlist_prices()
 
     def render_watch_row(item: dict, visible: bool) -> None:
         # Řádek symbolu: klik kamkoli (symbol, cena, změna) přepne graf, řádek
@@ -2560,6 +2577,36 @@ async def _build_index(
         for key, row in watch_rows.items():
             on = key == current
             row["row"].classes(add="watch-row-active" if on else "", remove="" if on else "watch-row-active")
+
+    def prefetch_history(pane: ChartPane) -> None:
+        """Po načtení grafu nechá na pozadí stáhnout, na co se nejspíš přepne: oblíbené timeframy a watchlist."""
+        min_count = pane.required_bars()
+
+        def view(provider, symbol: str, timeframe: str) -> ChartView:
+            session = effective_session(provider, symbol, pane.view["session"])
+            return ChartView(provider, symbol, timeframe, session, min_count)
+
+        # Oblíbené timeframy symbolu od nejbližšího zobrazenému
+        order = TIMEFRAMES.index(pane.timeframe)
+        available = pane.timeframes()
+        nearest = sorted(
+            (timeframe for timeframe in state["favorite_timeframes"] if timeframe in available),
+            key=lambda timeframe: abs(TIMEFRAMES.index(timeframe) - order),
+        )
+        wanted = [view(pane.provider, pane.symbol, timeframe) for timeframe in nearest]
+        if pane is active():
+            # Klik na symbol watchlistu přepíná aktivní graf; sbalené sekce se vynechají
+            for kind, key, visible in watchlist_order():
+                if kind != "symbol" or not visible:
+                    continue
+                provider_id, _, symbol = key.partition(":")
+                try:
+                    provider = get_provider(provider_id)
+                except KeyError:
+                    continue
+                if pane.timeframe in provider.timeframes:
+                    wanted.append(view(provider, symbol, pane.timeframe))
+        prefetch.request(view(pane.provider, pane.symbol, pane.timeframe), wanted)
 
     async def on_pane_ready(pane: ChartPane) -> None:
         # Graf je inicializovaný v prohlížeči: první graf obnoví i společné

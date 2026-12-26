@@ -10,6 +10,8 @@ from tickview.logic.cache import KlineCache
 from tickview.providers import PROVIDERS
 from tickview.services import datafeeds
 from tickview.services.alerts import AlertEngine
+from tickview.services.prefetch import HistoryPrefetch
+from tickview.services.quotes import QuoteBoard
 from tickview.services.reminders import ReminderService
 from tickview.services.scanner import ScannerService
 from tickview.ui import main_window
@@ -38,6 +40,9 @@ def main() -> None:
     alert_engine = AlertEngine(cache)
     scanner = ScannerService(cache, alert_engine)
     reminders = ReminderService(cache, alert_engine)
+    # Ceny watchlistu a přednačítání historie sdílí všechny otevřené stránky
+    quotes = QuoteBoard(cache)
+    prefetch = HistoryPrefetch(cache)
 
     async def startup() -> None:
         # Nejdřív databáze (schéma), pak služby, které z ní čtou; jazyk UI platí
@@ -47,6 +52,7 @@ def main() -> None:
         if cache.created:
             await cache.set_setting(WELCOME_PENDING_KEY, "1")
         await load_language(cache)
+        await quotes.load()
         await alert_engine.start()
         await scanner.start()
         await reminders.start()
@@ -56,6 +62,8 @@ def main() -> None:
     async def shutdown() -> None:
         # Při ukončení zastavíme alerty a zavřeme síťová spojení zdrojů (HTTP,
         # websockety, TWS) i databázi
+        await prefetch.stop()
+        await quotes.save()
         await reminders.stop()
         await scanner.stop()
         await alert_engine.stop()
@@ -72,7 +80,7 @@ def main() -> None:
     # Statické soubory UI: styly, JS komponenta grafu a vendored knihovna
     app.add_static_files("/static", str(PROJECT_ROOT / "tickview" / "ui" / "static"))
 
-    main_window.register(cache, alert_engine, scanner, reminders)
+    main_window.register(cache, alert_engine, scanner, reminders, quotes, prefetch)
 
     ui.run(title="TickView", port=args.port, reload=False, native=args.native, show=args.open)
 
